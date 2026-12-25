@@ -1001,13 +1001,22 @@ function updateOverlays(s: SimState): void {
     } else if (r.type === 'freekick') {
       hint = touch
         ? 'Штрафной: стик — куда и закрутка, УДАР (держи) — сила. ПАС / ВПЕРЁД тоже работают'
-        : 'Штрафной: W/S — куда бить, A/D — закрутка (видно по линии), держи L — сила. Мяч перелетает стенку';
+        : 'Штрафной: W/S — двигай прицел в створе, A/D — закрутка (линия изгибается), держи L — сила. Мяч перелетает стенку';
     } else if (r.type === 'corner') {
       hint = touch
         ? 'Угловой: стик — куда и закрутка, УДАР (держи) — сила, ВПЕРЁД — навес'
         : 'Угловой: W/S — куда, A/D — закрутка, держи L — удар; I — навес, K — прострел';
     } else {
       hint = touch ? 'Удар от ворот: нажми ПАС или УДАР' : 'Удар от ворот: K — пас, зажми L — удар';
+    }
+  }
+  // Подсказка-фидбек при забегании по O
+  if (!hint && s.phase === 'playing' && !s.restart) {
+    const runner = s.players.find((p) => p.team === 0 && p.role !== 'GK' && p.runTimer > 0);
+    if (runner) {
+      hint = isTouchDevice()
+        ? `Забегание: №${runner.number} открывается — пас на ход (ВПЕРЁД)`
+        : `Забегание: №${runner.number} открывается — отдай пас на ход (I)`;
     }
   }
   const ballOwner = s.ball.owner !== null ? s.players[s.ball.owner] : null;
