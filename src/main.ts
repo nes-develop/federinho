@@ -2,16 +2,20 @@ import './style.css';
 import { InputController } from './input';
 import { sound } from './sound';
 import { Renderer, type RenderSnapshot } from './render';
-import { DEFAULT_STADIUM_ID, STADIUMS, type StadiumTheme } from './stadiums';
+import { DEFAULT_STADIUM_ID, STADIUMS, STADIUM_LIST, type StadiumTheme } from './stadiums';
 import {
   DIFFICULTY_NAMES,
   FIXED_DT,
   FORMATION_NAME,
   TACTIC_NAMES,
+  TEAM_SIZE,
   abandonMatch,
   createMatch,
   createTraining,
+  startTrainingCorner,
+  startTrainingDefense,
   startTrainingFreekick,
+  startTrainingPenalty,
   step,
   type Difficulty,
   type SimState,
@@ -22,18 +26,20 @@ import {
   downloadLog,
   getDifficulty,
   getLogSummary,
+  getStadiumId,
   getNickname,
   logEvent,
   logMatchEnd,
   logMatchStart,
   setDifficulty,
   setNickname,
+  setStadiumId,
   type MatchRecord,
 } from './storage';
 
 type ScreenName = 'menu' | 'modes' | 'name' | 'match' | 'result';
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.3.0';
 
 const STUBS: Record<string, { title: string; version: string; text: string }> = {
   player: {
@@ -81,7 +87,8 @@ const HELP_HTML = `
     <div class="help-row"><span>Рывок (держать, тратит выносливость)</span><b>Shift</b></div>
     <div class="help-row"><span>Пас ближнему по направлению</span><b>K (или Space)</b></div>
     <div class="help-row"><span>Пас вперёд (на ход)</span><b>I</b></div>
-    <div class="help-row"><span>Удар с зарядом (держать)</span><b>L</b></div>
+    <div class="help-row"><span>Удар с зарядом (держать) при владении</span><b>L</b></div>
+    <div class="help-row"><span>Отбор при обороне (когда мяч у соперника)</span><b>L</b></div>
     <div class="help-row"><span>Подкат / отбор</span><b>J</b></div>
     <div class="help-row"><span>Забегание партнёра (стенка / пас на ход)</span><b>O</b></div>
     <div class="help-row"><span>Тактика: прессинг / баланс / назад</span><b>T</b></div>
@@ -101,7 +108,7 @@ app.innerHTML = `
           <div class="logo-ball" aria-hidden="true">⚽</div>
           <h1>FEDERINHO</h1>
           <p class="tagline">детский онлайн-футбол</p>
-          <span class="version-badge">v0.2 · стандарты и фолы</span>
+          <span class="version-badge">v0.3 · стадионы</span>
         </div>
         <nav class="menu-list" aria-label="Главное меню">
           <button class="menu-btn primary" data-go="modes">
@@ -150,7 +157,7 @@ app.innerHTML = `
             <div class="mode-card-icon" aria-hidden="true">🎯</div>
             <div class="mode-card-text">
               <h3>Тренировка</h3>
-              <p>Короткий матч-тренировка: рывок, пас, пас вперёд, удар и штрафной.</p>
+              <p>Тренировка: атака и пас, стандарты (штрафные, угловой, пенальти) или оборона и отбор.</p>
             </div>
             <span class="pill">Начать</span>
           </button>
@@ -200,6 +207,11 @@ app.innerHTML = `
             </div>
             <p class="field-hint" id="difficulty-hint"></p>
           </div>
+          <div class="difficulty-block">
+            <label class="field-label" for="stadium-select">Стадион</label>
+            <select id="stadium-select" class="stadium-select"></select>
+            <p class="field-hint" id="stadium-hint"></p>
+          </div>
           <p class="field-error" id="name-error" role="alert"></p>
           <button type="submit" class="btn btn-primary btn-big">Начать матч ⚽</button>
         </form>
@@ -231,7 +243,7 @@ app.innerHTML = `
           <div class="hints-panel" id="hints-panel">
             <div class="hint-row"><kbd>WASD</kbd> — движение · <kbd>Shift</kbd> — рывок</div>
             <div class="hint-row"><kbd>K</kbd> / <kbd>Space</kbd> — пас · <kbd>I</kbd> — пас вперёд</div>
-            <div class="hint-row"><kbd>L</kbd> — удар (держать) · <kbd>J</kbd> — подкат</div>
+            <div class="hint-row"><kbd>L</kbd> — удар / отбор · <kbd>J</kbd> — подкат</div>
             <div class="hint-row"><kbd>O</kbd> — забегание партнёра · <kbd>T</kbd> — тактика</div>
           </div>
           <div class="bars">
@@ -336,8 +348,9 @@ const trainingProgress = $<HTMLElement>('#training-progress');
 const trainingSectionTitle = $<HTMLElement>('#training-section-title');
 const trainingCompleteOverlay = $<HTMLElement>('#training-complete-overlay');
 const btnAbandon = $<HTMLButtonElement>('#btn-abandon');
+const touchShootBtn = document.querySelector<HTMLButtonElement>('.tbtn.shoot');
 
-type TrainingSection = 'attack' | 'setpieces';
+type TrainingSection = 'attack' | 'freekicks' | 'corner' | 'penalty' | 'defense';
 
 interface TrainingObjective {
   id: TrainingObjectiveId;
@@ -354,12 +367,32 @@ const TRAINING_SECTIONS: Record<TrainingSection, { title: string; objectives: Tr
       { id: 'goal', title: 'Удар: держи L и отпусти, чтобы забить' },
     ],
   },
-  setpieces: {
-    title: 'Стандарты — штрафные',
+  freekicks: {
+    title: 'Штрафные',
     objectives: [
-      { id: 'freekick', title: 'Штрафной 1 из 3: W/S — прицел, A/D — закрутка, держи L — сила' },
-      { id: 'freekick', title: 'Штрафной 2 из 3: забей с новой точки' },
-      { id: 'freekick', title: 'Штрафной 3 из 3: последний удар' },
+      { id: 'freekick', title: 'Штрафной 1 из 2: W/S — прицел, A/D — закрутка, держи L' },
+      { id: 'freekick', title: 'Штрафной 2 из 2: забей с фланга' },
+    ],
+  },
+  corner: {
+    title: 'Угловой',
+    objectives: [
+      { id: 'corner', title: 'Угловой: разыграй и забей (K / I / L; до гола или 15 с)' },
+    ],
+  },
+  penalty: {
+    title: 'Пенальти',
+    objectives: [
+      { id: 'penalty', title: 'Пенальти: забей с 8 метров (W/S — угол, L — сила)' },
+    ],
+  },
+  defense: {
+    title: 'Оборона — отбор',
+    objectives: [
+      { id: 'tackle', title: 'Отбор 1 из 4: догони соперника с мячом и нажми L' },
+      { id: 'tackle', title: 'Отбор 2 из 4: соперник дальше и быстрее — догони и отбери (L)' },
+      { id: 'tackle', title: 'Отбор 3 из 4: не дай увести мяч к воротам — отбери (L)' },
+      { id: 'tackleSlide', title: 'Отбор 4 из 4: чистый подкат — отбери мяч кнопкой J' },
     ],
   },
 };
@@ -375,12 +408,34 @@ let trainingFreekickAttempt = 0;
 let trainingFreekickKicked = false;
 let trainingFreekickWait = 0;
 let trainingFreekickWasShot = false;
+let pendingTrainingDefense = false;
 const difficultyHint = $<HTMLElement>('#difficulty-hint');
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('.seg-btn[data-difficulty]'),
 );
 
 let selectedDifficulty: Difficulty = getDifficulty();
+const stadiumSelect = $<HTMLSelectElement>('#stadium-select');
+const stadiumHint = $<HTMLElement>('#stadium-hint');
+let selectedStadiumId = STADIUMS[getStadiumId()] ? getStadiumId() : DEFAULT_STADIUM_ID;
+
+for (const st of STADIUM_LIST) {
+  const opt = document.createElement('option');
+  opt.value = st.id;
+  opt.textContent = `${st.title} — ${st.city}`;
+  stadiumSelect.appendChild(opt);
+}
+function updateStadiumUi(): void {
+  stadiumSelect.value = selectedStadiumId;
+  const st = STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!;
+  stadiumHint.textContent = `${st.title}, ${st.city}. Различия визуальные — правила и физика одинаковые.`;
+}
+stadiumSelect.addEventListener('change', () => {
+  selectedStadiumId = STADIUMS[stadiumSelect.value] ? stadiumSelect.value : DEFAULT_STADIUM_ID;
+  setStadiumId(selectedStadiumId);
+  updateStadiumUi();
+});
+updateStadiumUi();
 
 function updateDifficultyUi(): void {
   difficultyButtons.forEach((btn) => {
@@ -414,7 +469,7 @@ const isTouchDevice = (): boolean => {
 };
 if (isTouchDevice()) document.body.classList.add('touch-device');
 
-const theme: StadiumTheme = STADIUMS[DEFAULT_STADIUM_ID];
+let activeStadium: StadiumTheme = STADIUMS[DEFAULT_STADIUM_ID]!;
 
 let screen: ScreenName = 'menu';
 let sim: SimState | null = null;
@@ -474,6 +529,8 @@ function showScreen(next: ScreenName): void {
     nameError.textContent = '';
     selectedDifficulty = getDifficulty();
     updateDifficultyUi();
+    selectedStadiumId = STADIUMS[getStadiumId()] ? getStadiumId() : DEFAULT_STADIUM_ID;
+    updateStadiumUi();
     if (!isTouchDevice()) setTimeout(() => nameInput.focus(), 40);
   }
 }
@@ -569,6 +626,7 @@ function startMatch(nickname: string): void {
   trainingPanel.classList.add('hidden');
   trainingCompleteOverlay.classList.add('hidden');
   btnAbandon.textContent = 'Завершить матч';
+  activeStadium = STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!;
   sim = createMatch({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
     difficulty: selectedDifficulty,
@@ -588,14 +646,14 @@ function startMatch(nickname: string): void {
 
   logMatchStart({
     nickname,
-    stadiumId: theme.id,
+    stadiumId: activeStadium.id,
     formation: FORMATION_NAME,
     mode: 'ai',
     difficulty: selectedDifficulty,
   });
 
   showScreen('match');
-  renderer = new Renderer(canvas, theme);
+  renderer = new Renderer(canvas, activeStadium);
   renderer.resize();
   prevSnap = renderer.snapshot(sim);
 
@@ -610,37 +668,31 @@ function startMatch(nickname: string): void {
 }
 
 function openTrainingMenu(): void {
+  const items: { id: TrainingSection; icon: string; title: string; desc: string }[] = [
+    { id: 'attack', icon: '⚽', title: 'Атака и пас', desc: 'Рывок, пас, пас вперёд, удар по воротам с вратарём.' },
+    { id: 'freekicks', icon: '🎯', title: 'Штрафные', desc: '2 штрафных с разных точек: прицел W/S, закрутка A/D, сила L. При промахе — новая точка.' },
+    { id: 'corner', icon: '🚩', title: 'Угловой', desc: 'Разыграй угловой и забей: прострел K, навес I, удар L. До гола или 15 секунд.' },
+    { id: 'penalty', icon: '🥅', title: 'Пенальти', desc: 'Удар с 8 метров без стенки: угол W/S, закрутка A/D, сила L.' },
+    { id: 'defense', icon: '🛡️', title: 'Оборона — отбор', desc: '4 задания: догони соперника с мячом, он всё быстрее; в конце — чистый подкат J.' },
+  ];
   openModal(
     'Тренировка',
-    `
-      <p>Выбери раздел тренировки:</p>
-      <div class="cards">
-        <button class="mode-card active" id="train-attack">
-          <div class="mode-card-icon" aria-hidden="true">⚽</div>
-          <div class="mode-card-text">
-            <h3>Атака и пас</h3>
-            <p>Рывок, пас, пас вперёд, удар по воротам с вратарём.</p>
-          </div>
+    `<p>Выбери раздел тренировки:</p><div class="cards">${items
+      .map(
+        (it) => `<button class="mode-card active" data-train-section="${it.id}">
+          <div class="mode-card-icon" aria-hidden="true">${it.icon}</div>
+          <div class="mode-card-text"><h3>${it.title}</h3><p>${it.desc}</p></div>
           <span class="pill">Начать</span>
-        </button>
-        <button class="mode-card active" id="train-setpieces">
-          <div class="mode-card-icon" aria-hidden="true">🎯</div>
-          <div class="mode-card-text">
-            <h3>Стандарты — штрафные</h3>
-            <p>Три штрафных: прицел W/S, закрутка A/D, сила L. При промахе — новая точка.</p>
-          </div>
-          <span class="pill">Начать</span>
-        </button>
-      </div>
-    `,
+        </button>`,
+      )
+      .join('')}</div>`,
   );
-  document.getElementById('train-attack')?.addEventListener('click', () => {
-    closeModal();
-    startTraining('attack');
-  });
-  document.getElementById('train-setpieces')?.addEventListener('click', () => {
-    closeModal();
-    startTraining('setpieces');
+  document.querySelectorAll<HTMLElement>('[data-train-section]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sec = btn.dataset.trainSection as TrainingSection;
+      closeModal();
+      startTraining(sec);
+    });
   });
 }
 
@@ -667,14 +719,17 @@ function startTraining(section: TrainingSection = 'attack'): void {
   trainingObjectiveIndex = 0;
   trainingSprintDist = 0;
   trainingLastPos = null;
-  pendingTrainingFreekick = section === 'setpieces';
+  pendingTrainingFreekick = section === 'freekicks' || section === 'corner' || section === 'penalty';
+  pendingTrainingDefense = false;
   trainingFreekickAttempt = 0;
   trainingFreekickKicked = false;
   trainingFreekickWait = 0;
   trainingFreekickWasShot = false;
+  activeStadium = STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!;
   const s = createTraining({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
   });
+  if (section === 'defense') startTrainingDefense(s, 0);
   sim = s;
   matchLogged = false;
   abandonedFlag = false;
@@ -696,7 +751,7 @@ function startTraining(section: TrainingSection = 'attack'): void {
   trainingMode = true;
   matchScreen.classList.add('training-mode');
   trainingPanel.classList.remove('hidden');
-  renderer = new Renderer(canvas, theme);
+  renderer = new Renderer(canvas, activeStadium);
   renderer.resize();
   prevSnap = renderer.snapshot(s);
   input.clear();
@@ -715,13 +770,22 @@ function advanceTrainingObjective(id: TrainingObjectiveId): void {
   trainingObjectiveIndex++;
   trainingSprintDist = 0;
   trainingLastPos = null;
-  if (id === 'freekick') {
+  if (id === 'freekick' || id === 'corner' || id === 'penalty') {
     trainingFreekickAttempt++;
     trainingFreekickWasShot = false;
   }
-  renderTrainingPanel();
   const next = trainingObjectives[trainingObjectiveIndex];
-  if (next && next.id === 'freekick') pendingTrainingFreekick = true;
+  if (next && (next.id === 'freekick' || next.id === 'corner' || next.id === 'penalty')) {
+    pendingTrainingFreekick = true;
+  }
+  if (
+    (id === 'tackle' || id === 'tackleSlide') &&
+    next &&
+    (next.id === 'tackle' || next.id === 'tackleSlide')
+  ) {
+    pendingTrainingDefense = true;
+  }
+  renderTrainingPanel();
   if (!next) {
     completeTraining();
   }
@@ -771,14 +835,33 @@ function loop(now: number): void {
         trainingFreekickKicked = false;
         trainingFreekickWait = 0;
         trainingFreekickWasShot = false;
-        startTrainingFreekick(sim, trainingFreekickAttempt);
+        const c0 = trainingObjectives[trainingObjectiveIndex]?.id;
+        if (c0 === 'corner') startTrainingCorner(sim, trainingFreekickAttempt);
+        else if (c0 === 'penalty') startTrainingPenalty(sim);
+        else startTrainingFreekick(sim, trainingFreekickAttempt);
+      }
+      if (pendingTrainingDefense) {
+        pendingTrainingDefense = false;
+        startTrainingDefense(sim, trainingObjectiveIndex);
       }
       const active = sim.players[sim.active];
       const cur = trainingObjectives[trainingObjectiveIndex];
-      if (cur && cur.id === 'freekick' && !pendingTrainingFreekick) {
-        const isFreekickRestart =
-          sim.restart !== null && sim.restart.type === 'freekick' && sim.restart.team === 0;
-        if (!isFreekickRestart && !sim.restart) {
+      if (
+        cur &&
+        (cur.id === 'tackle' || cur.id === 'tackleSlide') &&
+        !pendingTrainingDefense
+      ) {
+        const dummy = sim.players[TEAM_SIZE + 5];
+        if (sim.ball.owner !== dummy.id) pendingTrainingDefense = true;
+      }
+      const isSetpieceObj =
+        cur && (cur.id === 'freekick' || cur.id === 'corner' || cur.id === 'penalty');
+      if (isSetpieceObj && !pendingTrainingFreekick) {
+        const isSetpieceRestart =
+          sim.restart !== null &&
+          (sim.restart.type === 'freekick' || sim.restart.type === 'corner') &&
+          sim.restart.team === 0;
+        if (!isSetpieceRestart && !sim.restart) {
           if (!trainingFreekickKicked) {
             trainingFreekickKicked = true;
             trainingFreekickWait = 0;
@@ -786,10 +869,11 @@ function loop(now: number): void {
           trainingFreekickWait += dtReal;
           const owner = sim.ball.owner !== null ? sim.players[sim.ball.owner] : null;
           const gkCaught = !!owner && owner.team === 1 && owner.role === 'GK';
-          // Если со штрафного отдана передача — даём доиграть 15 секунд или до гола.
-          // Быстрый повтор только после прямого удара мимо/в вратаря.
-          const waitLimit = trainingFreekickWasShot ? 2.8 : 15.0;
-          if (trainingFreekickWait > waitLimit || (gkCaught && trainingFreekickWasShot)) {
+          // После паса/розыгрыша со стандарта даём 15 секунд или до гола;
+          // быстрый повтор только после прямого удара мимо/в вратаря (не с углового).
+          const quickRetry = cur.id !== 'corner' && trainingFreekickWasShot;
+          const waitLimit = quickRetry ? 2.8 : 15.0;
+          if (trainingFreekickWait > waitLimit || (gkCaught && quickRetry)) {
             trainingFreekickAttempt++;
             pendingTrainingFreekick = true;
             trainingFreekickWasShot = false;
@@ -847,13 +931,22 @@ function handleSimEvents(): void {
       });
       if (trainingMode && ev.team === 0) {
         const curId = trainingObjectives[trainingObjectiveIndex]?.id;
-        if (curId === 'goal') advanceTrainingObjective('goal');
-        else if (curId === 'freekick') advanceTrainingObjective('freekick');
+        if (curId === 'goal' || curId === 'freekick' || curId === 'corner' || curId === 'penalty') {
+          advanceTrainingObjective(curId);
+        }
+      }
+    } else if (ev.type === 'tackle') {
+      if (trainingMode && ev.team === 0 && ev.won) {
+        const curId = trainingObjectives[trainingObjectiveIndex]?.id;
+        if (curId === 'tackle') advanceTrainingObjective('tackle');
+        else if (curId === 'tackleSlide' && ev.kind === 'slide') {
+          advanceTrainingObjective('tackleSlide');
+        }
       }
     } else if (ev.type === 'pass') {
       if (
         trainingMode &&
-        trainingObjectives[trainingObjectiveIndex]?.id === 'freekick'
+        (trainingObjectives[trainingObjectiveIndex]?.id === 'freekick' || trainingObjectives[trainingObjectiveIndex]?.id === 'penalty')
       ) {
         trainingFreekickWasShot = false;
       }
@@ -863,7 +956,7 @@ function handleSimEvents(): void {
     } else if (ev.type === 'shot') {
       if (
         trainingMode &&
-        trainingObjectives[trainingObjectiveIndex]?.id === 'freekick'
+        (trainingObjectives[trainingObjectiveIndex]?.id === 'freekick' || trainingObjectives[trainingObjectiveIndex]?.id === 'penalty')
       ) {
         trainingFreekickWasShot = true;
       }
@@ -878,7 +971,9 @@ function handleSimEvents(): void {
     } else if (ev.type === 'training_reset') {
       if (
         trainingMode &&
-        trainingObjectives[trainingObjectiveIndex]?.id === 'freekick' &&
+        (trainingObjectives[trainingObjectiveIndex]?.id === 'freekick' ||
+          trainingObjectives[trainingObjectiveIndex]?.id === 'corner' ||
+          trainingObjectives[trainingObjectiveIndex]?.id === 'penalty') &&
         !pendingTrainingFreekick
       ) {
         pendingTrainingFreekick = true;
@@ -918,7 +1013,7 @@ function finalizeMatch(abandoned: boolean): void {
     scoreAgainst,
     result,
     duration: Math.round(sim.elapsed * 10) / 10,
-    stadiumId: theme.id,
+    stadiumId: activeStadium.id,
     formation: FORMATION_NAME,
     difficulty: selectedDifficulty,
     completed: !abandoned,
@@ -967,7 +1062,7 @@ function showResult(record: MatchRecord): void {
         <div><span>Владение</span><b>${poss}%</b></div>
         <div><span>Время матча</span><b>${mins}:${String(secs).padStart(2, '0')}</b></div>
       </div>
-      <p class="result-meta">${theme.title} · расстановка ${record.formation} · сложность ${safeDiffName} · результат сохранён в локальный лог</p>
+      <p class="result-meta">${activeStadium.title} · расстановка ${record.formation} · сложность ${safeDiffName} · результат сохранён в локальный лог</p>
       <div class="modal-actions">
         <button class="btn btn-primary btn-big" id="btn-again">Играть ещё</button>
         <button class="btn" id="btn-to-menu">В меню</button>
@@ -1038,6 +1133,11 @@ $('#btn-abandon').addEventListener('click', () => {
 });
 
 function updateHud(s: SimState): void {
+  if (touchShootBtn) {
+    const defending = s.ball.owner !== null && s.players[s.ball.owner].team === 1;
+    const label = defending ? 'Отбор' : 'Удар';
+    if (touchShootBtn.textContent !== label) touchShootBtn.textContent = label;
+  }
   setText(hudScore, `${s.score[0]} : ${s.score[1]}`);
   setText(hudHalf, s.half === 1 ? '1-й тайм' : '2-й тайм');
   setText(hudTime, formatTime(s.halfTimeLeft));
@@ -1061,6 +1161,9 @@ function updateOverlays(s: SimState): void {
     const n = Math.max(1, Math.ceil(s.phaseTimer));
     main = String(n);
     sub = s.half === 1 && s.elapsed < 0.5 ? 'Приготовься!' : 'Старт!';
+  } else if (s.training && s.trainingDefenseActive && s.trainingDefenseCountdown > 0) {
+    main = String(Math.max(1, Math.ceil(s.trainingDefenseCountdown)));
+    sub = 'Приготовься к отбору!';
   } else if (s.phase === 'halftime') {
     main = 'Перерыв';
     sub = 'Скоро 2-й тайм';
@@ -1097,7 +1200,19 @@ function updateOverlays(s: SimState): void {
 
   const r = s.restart;
   let hint = '';
-  if (s.phase === 'playing' && r && r.team === 0 && r.taker === s.active) {
+  if (trainingMode && s.trainingDefenseActive && !r) {
+    const curId = trainingObjectives[trainingObjectiveIndex]?.id;
+    if (curId === 'tackleSlide') {
+      hint = isTouchDevice()
+        ? 'Чистый подкат: подойди к сопернику и нажми ПОДКАТ'
+        : 'Чистый подкат: подойди к сопернику и нажми J рядом с мячом';
+    } else {
+      hint = isTouchDevice()
+        ? 'Отбор: догони соперника (Рывок) и нажми ОТБОР (L)'
+        : 'Отбор: догони соперника (Shift) и нажми L рядом с мячом';
+    }
+  }
+  if (!hint && s.phase === 'playing' && r && r.team === 0 && r.taker === s.active) {
     const touch = isTouchDevice();
     if (r.type === 'kickoff') {
       hint = touch ? 'Разыграй мяч: ПАС или УДАР' : 'Разыграй мяч: K — пас, зажми L — удар';

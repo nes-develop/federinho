@@ -61,7 +61,7 @@ function makeRng(seed: number): () => number {
 export class Renderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly theme: StadiumTheme;
+  private theme: StadiumTheme;
   private cw = 0;
   private ch = 0;
   private dpr = 1;
@@ -95,8 +95,10 @@ export class Renderer {
   }
 
   setTheme(theme: StadiumTheme): void {
-    // Тема пока одна (ВЭБ Арена, v0.1), но метод пригодится для v0.3.
-    void theme;
+    if (theme.id === this.theme.id) return;
+    this.theme = theme;
+    this.generateCrowd();
+    this.buildStaticLayer();
   }
 
   resize(): void {
@@ -214,11 +216,13 @@ export class Renderer {
       ctx.stroke();
     }
     // Цветовые сектора (красно-синие, как на ВЭБ Арене)
-    ctx.fillStyle = 'rgba(200,30,47,0.34)';
+    ctx.fillStyle = c.standsAccent;
+    ctx.globalAlpha = 0.34;
     ctx.fillRect(-6, -5.3, 17, 2.2);
     ctx.fillRect(FIELD_W - 11, FIELD_H + 3.0, 17, 2.2);
     ctx.fillRect(-6, FIELD_H + 3.0, 11, 2.2);
     ctx.fillRect(FIELD_W, -5.3, 11, 2.2);
+    ctx.globalAlpha = 1;
     ctx.fillStyle = 'rgba(255,255,255,0.10)';
     ctx.fillRect(14, -5.3, 5, 2.2);
     ctx.fillRect(FIELD_W - 19, FIELD_H + 3.0, 5, 2.2);
@@ -269,7 +273,7 @@ export class Renderer {
     ctx.globalAlpha = 1;
 
     // Газон: полосы + текстура
-    const stripes = 8;
+    const stripes = this.theme.pitchStripes || 8;
     const stripeW = FIELD_W / stripes;
     for (let i = 0; i < stripes; i++) {
       ctx.fillStyle = i % 2 === 0 ? c.pitchA : c.pitchB;
@@ -405,6 +409,7 @@ export class Renderer {
     stroke: string;
     number: string;
     shorts: string;
+    socks: string;
   } {
     const c = this.theme.colors;
     if (p.role === 'GK') {
@@ -415,6 +420,7 @@ export class Renderer {
             stroke: c.homeGKStroke,
             number: '#2b2308',
             shorts: c.homeGKStroke,
+            socks: '#f4f6fa',
           }
         : {
             fill: c.awayGK,
@@ -422,6 +428,7 @@ export class Renderer {
             stroke: c.awayGKStroke,
             number: '#ffffff',
             shorts: c.awayGKStroke,
+            socks: '#e7edf2',
           };
     }
     return p.team === 0
@@ -430,14 +437,16 @@ export class Renderer {
           secondary: c.homeKitSecondary,
           stroke: c.homeKitStroke,
           number: c.homeNumber,
-          shorts: c.homeKitSecondary,
+          shorts: mixColor(c.homeKitSecondary, '#000000', 0.2),
+          socks: '#f4f6fa',
         }
       : {
           fill: c.awayKit,
           secondary: c.awayKitSecondary,
           stroke: c.awayKitStroke,
           number: c.awayNumber,
-          shorts: mixColor(c.awayKitSecondary, '#000000', 0.25),
+          shorts: '#eef2f7',
+          socks: '#7a1745',
         };
   }
 
@@ -487,12 +496,12 @@ export class Renderer {
   private drawChibiFigure(
     ctx: CanvasRenderingContext2D,
     p: Player,
-    kit: { fill: string; secondary: string; stroke: string; number: string; shorts: string },
+    kit: { fill: string; secondary: string; stroke: string; number: string; shorts: string; socks: string },
     look: { skin: string; hair: string; style: number },
     speed: number,
     pose: 'run' | 'slide' | 'dive',
   ): void {
-    const sock = p.team === 0 ? '#f4f6fa' : '#e7edf2';
+    const sock = kit.socks;
     const bodyGrad = ctx.createLinearGradient(0, -0.34, 0, 0.14);
     bodyGrad.addColorStop(0, mixColor(kit.fill, '#ffffff', 0.28));
     bodyGrad.addColorStop(1, mixColor(kit.fill, '#000000', 0.32));
@@ -617,8 +626,8 @@ export class Renderer {
     ctx.clip();
     ctx.fillStyle = kit.secondary;
     ctx.globalAlpha = 0.92;
-    for (const sx of [-0.155, 0.02]) {
-      ctx.fillRect(sx, -0.35, 0.075, 0.5);
+    for (const sx of [-0.2, 0.15]) {
+      ctx.fillRect(sx, -0.35, 0.05, 0.5);
     }
     ctx.globalAlpha = 1;
     ctx.restore();
