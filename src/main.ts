@@ -1161,6 +1161,9 @@ function updateOverlays(s: SimState): void {
     const n = Math.max(1, Math.ceil(s.phaseTimer));
     main = String(n);
     sub = s.half === 1 && s.elapsed < 0.5 ? 'Приготовься!' : 'Старт!';
+  } else if (s.training && s.trainingDefenseActive && s.trainingDefenseCountdown > 0) {
+    main = String(Math.max(1, Math.ceil(s.trainingDefenseCountdown)));
+    sub = 'Приготовься к отбору!';
   } else if (s.phase === 'halftime') {
     main = 'Перерыв';
     sub = 'Скоро 2-й тайм';
@@ -1197,7 +1200,19 @@ function updateOverlays(s: SimState): void {
 
   const r = s.restart;
   let hint = '';
-  if (s.phase === 'playing' && r && r.team === 0 && r.taker === s.active) {
+  if (trainingMode && s.trainingDefenseActive && !r) {
+    const curId = trainingObjectives[trainingObjectiveIndex]?.id;
+    if (curId === 'tackleSlide') {
+      hint = isTouchDevice()
+        ? 'Чистый подкат: подойди к сопернику и нажми ПОДКАТ'
+        : 'Чистый подкат: подойди к сопернику и нажми J рядом с мячом';
+    } else {
+      hint = isTouchDevice()
+        ? 'Отбор: догони соперника (Рывок) и нажми ОТБОР (L)'
+        : 'Отбор: догони соперника (Shift) и нажми L рядом с мячом';
+    }
+  }
+  if (!hint && s.phase === 'playing' && r && r.team === 0 && r.taker === s.active) {
     const touch = isTouchDevice();
     if (r.type === 'kickoff') {
       hint = touch ? 'Разыграй мяч: ПАС или УДАР' : 'Разыграй мяч: K — пас, зажми L — удар';

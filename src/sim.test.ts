@@ -951,8 +951,14 @@ describe('sim v0.2: фолы, стандарты, прицел и трениро
     const dummy = t.players[TEAM_SIZE + 5];
     expect(t.ball.owner).toBe(dummy.id);
     expect(t.players[t.active].team).toBe(0);
+    expect(t.trainingDefenseCountdown).toBeGreaterThan(2);
+    const dummyStartX = dummy.x;
+    advance(t, 60);
+    expect(dummy.x).toBeCloseTo(dummyStartX, 2);
+    seconds(t, 2.6);
+    expect(t.trainingDefenseCountdown).toBe(0);
     let tackled = false;
-    for (let i = 0; i < 400 && !tackled; i++) {
+    for (let i = 0; i < 900 && !tackled; i++) {
       const act = t.players[t.active];
       const dx = t.ball.x - act.x;
       const dy = t.ball.y - act.y;

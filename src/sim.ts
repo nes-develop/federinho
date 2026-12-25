@@ -283,6 +283,8 @@ export interface SimState {
   /** Тренировка обороны: манекен с мячом активен и ведёт мяч. */
   trainingDefenseActive: boolean;
   trainingDefenseLevel: number;
+  /** Обратный отсчёт перед стартом упражнения обороны (сек). */
+  trainingDefenseCountdown: number;
   /** Направление прицела активного игрока (видно при заряде и на стандартах). */
   aimX: number;
   aimY: number;
@@ -503,6 +505,7 @@ export function createMatch(
     trainingFreekickStarted: false,
     trainingDefenseActive: false,
     trainingDefenseLevel: 0,
+    trainingDefenseCountdown: 0,
     aimX: 0,
     aimY: 0,
     aimSpin: 0,
@@ -1367,6 +1370,7 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
     );
     const w = worldPos(1, tx, ty);
     const speedOverride = 4.8 + lvl * 0.85;
+    if (s.trainingDefenseCountdown > 0) return ZERO_INTENT;
     if (b.owner === p.id || b.owner === null) return moveToward(p, w.x, w.y, false, speedOverride);
     return ZERO_INTENT;
   }
@@ -2898,6 +2902,7 @@ export function startTrainingDefense(s: SimState, level = 0): void {
   if (!s.training) return;
   s.trainingDefenseActive = true;
   s.trainingDefenseLevel = level;
+  s.trainingDefenseCountdown = 3.0;
   resetTrainingPositions(s);
   const dummy = s.players[TEAM_SIZE + 5];
   dummy.x = PITCH_CX + 2.8 + Math.max(0, Math.min(3, level)) * 2.2;
@@ -3071,6 +3076,7 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
     if (s.lastPasserTimer <= 0) s.lastPasserId = null;
   }
   if (s.attackPushTimer > 0) s.attackPushTimer = Math.max(0, s.attackPushTimer - dt);
+  if (s.trainingDefenseCountdown > 0) s.trainingDefenseCountdown = Math.max(0, s.trainingDefenseCountdown - dt);
   if (s.oneTouchTimer > 0) {
     s.oneTouchTimer = Math.max(0, s.oneTouchTimer - dt);
     if (s.oneTouchTimer <= 0) s.oneTouch = null;
@@ -3130,7 +3136,11 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
   for (const p of s.players) {
     if (p.id === s.active) {
       const setPieceTaker = s.restart !== null && (s.restart.type === 'freekick' || s.restart.type === 'corner') && s.restart.team === 0 && s.restart.taker === p.id;
-      if ((p.role === 'GK' && s.ball.owner === p.id) || setPieceTaker) {
+      if (
+        (p.role === 'GK' && s.ball.owner === p.id) ||
+        setPieceTaker ||
+        (s.training && s.trainingDefenseActive && s.trainingDefenseCountdown > 0)
+      ) {
         // вратарь с мячом в руках / исполнитель стандарта стоят и целятся
         intents[p.id] = ZERO_INTENT;
       } else {
