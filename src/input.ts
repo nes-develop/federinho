@@ -10,6 +10,7 @@
  *   K — пас (также Space)
  *   L — удар, заряд при удержании
  * Дополнительно:
+ *   O — забегание партнёра (стенка/пас на ход)
  *   T — тактика (прессинг / баланс / назад)
  *   Esc / P — пауза
  *
@@ -26,15 +27,17 @@ export interface InputSample {
   slide: boolean;
   switch: boolean;
   tactic: boolean;
+  run: boolean;
 }
 
-type TouchAction = 'pass' | 'through' | 'shoot' | 'slide' | 'sprint' | 'tactic';
+type TouchAction = 'pass' | 'through' | 'shoot' | 'slide' | 'sprint' | 'tactic' | 'run';
 
 interface EdgeState {
   pass: boolean;
   through: boolean;
   slide: boolean;
   tactic: boolean;
+  run: boolean;
 }
 
 export class InputController {
@@ -45,6 +48,7 @@ export class InputController {
     through: false,
     slide: false,
     tactic: false,
+    run: false,
   };
   private touchMoveX = 0;
   private touchMoveY = 0;
@@ -78,7 +82,7 @@ export class InputController {
 
   clear(): void {
     this.keys.clear();
-    this.edges = { pass: false, through: false, slide: false, tactic: false };
+    this.edges = { pass: false, through: false, slide: false, tactic: false, run: false };
     this.touchMoveX = 0;
     this.touchMoveY = 0;
     this.touchShoot = false;
@@ -103,6 +107,7 @@ export class InputController {
       code === 'KeyA' ||
       code === 'KeyS' ||
       code === 'KeyD' ||
+      code === 'KeyO' ||
       code === 'KeyI' ||
       code === 'KeyJ' ||
       code === 'KeyK' ||
@@ -136,6 +141,9 @@ export class InputController {
       case 'KeyJ':
         this.edges.slide = true;
         break;
+      case 'KeyO':
+        this.edges.run = true;
+        break;
       case 'KeyT':
         this.edges.tactic = true;
         break;
@@ -166,6 +174,7 @@ export class InputController {
         slide: false,
         switch: false,
         tactic: false,
+        run: false,
       };
     }
 
@@ -200,11 +209,13 @@ export class InputController {
       slide: this.edges.slide,
       switch: false,
       tactic: this.edges.tactic,
+      run: this.edges.run,
     };
     this.edges.pass = false;
     this.edges.through = false;
     this.edges.slide = false;
     this.edges.tactic = false;
+    this.edges.run = false;
     return sample;
   }
 
@@ -283,6 +294,9 @@ export class InputController {
             break;
           case 'slide':
             this.edges.slide = true;
+            break;
+          case 'run':
+            this.edges.run = true;
             break;
           case 'sprint':
             this.touchSprint = true;

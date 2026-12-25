@@ -82,10 +82,11 @@ const HELP_HTML = `
     <div class="help-row"><span>Пас вперёд (на ход)</span><b>I</b></div>
     <div class="help-row"><span>Удар с зарядом (держать)</span><b>L</b></div>
     <div class="help-row"><span>Подкат / отбор</span><b>J</b></div>
+    <div class="help-row"><span>Забегание партнёра (стенка / пас на ход)</span><b>O</b></div>
     <div class="help-row"><span>Тактика: прессинг / баланс / назад</span><b>T</b></div>
     <div class="help-row"><span>Пауза</span><b>Esc / P</b></div>
   </div>
-  <p>Матч 6+1, два тайма по 90 секунд, ауты ногой, офсайда нет. Удар (держи L) всегда целится в ворота соперника: W/S — выбрать точку в створе (вверх/вниз), A/D двигают игрока и не сбивают прицел; линия прицела и маркер видны на поле. Если бьёшь без подправки — мяч летит в угол подальше от вратаря. Со штрафного и углового исполнитель стоит на месте: W/S — куда бить, A/D — закрутка (линия изгибается), держи L — сила; мяч со стандарта перелетает стенку. Пас и удар сходу: нажми K/I/L, пока мяч ещё летит к тебе после паса партнёра. Партнёры в атаке постоянно открываются. Фолы (промах подкатом, силовое столкновение, игра рукой) → свисток и штрафной со стенкой; мяч за лицевой от защиты → угловой. Смена игрока автоматическая, в том числе на того, кто реально принял мяч. Если наш вратарь поймал мяч — управление на нём: K пас, L вынос. В «Тренировке» мяч, ушедший в аут, возвращается тебе, а штрафной ставится заново.</p>
+  <p>Кнопка O — забегание: партнёр (или недавний пасовавший для стенки) делает рывок в свободную зону впереди; отдай ему пас на ход кнопкой I. Матч 6+1, два тайма по 90 секунд, ауты ногой, офсайда нет. Удар (держи L) всегда целится в ворота соперника: W/S — выбрать точку в створе (вверх/вниз), A/D двигают игрока и не сбивают прицел; линия прицела и маркер видны на поле. Если бьёшь без подправки — мяч летит в угол подальше от вратаря. Со штрафного и углового исполнитель стоит на месте: W/S — куда бить, A/D — закрутка (линия изгибается), держи L — сила; мяч со стандарта перелетает стенку. Пас и удар сходу: нажми K/I/L, пока мяч ещё летит к тебе после паса партнёра. Партнёры в атаке постоянно открываются. Фолы (промах подкатом, силовое столкновение, игра рукой) → свисток и штрафной со стенкой; мяч за лицевой от защиты → угловой. Смена игрока автоматическая, в том числе на того, кто реально принял мяч. Если наш вратарь поймал мяч — управление на нём: K пас, L вынос. В «Тренировке» мяч, ушедший в аут, возвращается тебе, а штрафной ставится заново.</p>
 `;
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -227,7 +228,7 @@ app.innerHTML = `
             <div class="hint-row"><kbd>WASD</kbd> — движение · <kbd>Shift</kbd> — рывок</div>
             <div class="hint-row"><kbd>K</kbd> / <kbd>Space</kbd> — пас · <kbd>I</kbd> — пас вперёд</div>
             <div class="hint-row"><kbd>L</kbd> — удар (держать) · <kbd>J</kbd> — подкат</div>
-            <div class="hint-row"><kbd>T</kbd> — тактика · <kbd>Esc</kbd> — пауза</div>
+            <div class="hint-row"><kbd>O</kbd> — забегание партнёра · <kbd>T</kbd> — тактика</div>
           </div>
           <div class="bars">
             <div class="bar-row"><span class="bar-label">Выносливость</span><div class="bar"><div class="bar-fill stamina" id="bar-stamina"></div></div></div>
@@ -270,6 +271,7 @@ app.innerHTML = `
           <div class="joystick-knob" data-joystick-knob></div>
         </div>
         <div class="touch-buttons">
+          <button class="tbtn small" data-action="run">Забег</button>
           <button class="tbtn small" data-action="sprint">Рывок</button>
           <button class="tbtn small" data-action="through">Вперёд</button>
           <button class="tbtn small" data-action="slide">Подкат</button>
@@ -334,7 +336,7 @@ const TRAINING_OBJECTIVES: { id: TrainingObjectiveId; title: string }[] = [
   { id: 'pass', title: 'Пас партнёру: нажми K (или Space)' },
   { id: 'through', title: 'Пас вперёд (на ход): нажми I' },
   { id: 'goal', title: 'Удар: держи L и отпусти, чтобы забить' },
-  { id: 'freekick', title: 'Штрафной: забей со штрафного (K / I / L)' },
+  { id: 'freekick', title: 'Штрафной: забей со штрафного (держись L; при промахе — новая попытка)' },
 ];
 
 let trainingMode = false;
@@ -343,6 +345,9 @@ let trainingDoneIds: TrainingObjectiveId[] = [];
 let trainingSprintDist = 0;
 let trainingLastPos: { x: number; y: number } | null = null;
 let pendingTrainingFreekick = false;
+let trainingFreekickAttempt = 0;
+let trainingFreekickKicked = false;
+let trainingFreekickWait = 0;
 const difficultyHint = $<HTMLElement>('#difficulty-hint');
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('.seg-btn[data-difficulty]'),
@@ -597,6 +602,9 @@ function startTraining(): void {
   trainingSprintDist = 0;
   trainingLastPos = null;
   pendingTrainingFreekick = false;
+  trainingFreekickAttempt = 0;
+  trainingFreekickKicked = false;
+  trainingFreekickWait = 0;
   const s = createTraining({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
   });
@@ -642,7 +650,10 @@ function advanceTrainingObjective(id: TrainingObjectiveId): void {
   trainingSprintDist = 0;
   trainingLastPos = null;
   renderTrainingPanel();
-  if (id === 'goal') pendingTrainingFreekick = true;
+  if (id === 'goal') {
+    pendingTrainingFreekick = true;
+    trainingFreekickAttempt = 0;
+  }
   if (trainingObjectiveIndex >= TRAINING_OBJECTIVES.length) {
     completeTraining();
   }
@@ -689,10 +700,29 @@ function loop(now: number): void {
     if (trainingMode && sim.phase === 'playing') {
       if (pendingTrainingFreekick) {
         pendingTrainingFreekick = false;
-        startTrainingFreekick(sim);
+        trainingFreekickKicked = false;
+        trainingFreekickWait = 0;
+        startTrainingFreekick(sim, trainingFreekickAttempt);
       }
       const active = sim.players[sim.active];
       const cur = TRAINING_OBJECTIVES[trainingObjectiveIndex];
+      if (cur && cur.id === 'freekick' && !pendingTrainingFreekick) {
+        const isFreekickRestart =
+          sim.restart !== null && sim.restart.type === 'freekick' && sim.restart.team === 0;
+        if (!isFreekickRestart && !sim.restart) {
+          if (!trainingFreekickKicked) {
+            trainingFreekickKicked = true;
+            trainingFreekickWait = 0;
+          }
+          trainingFreekickWait += dtReal;
+          const owner = sim.ball.owner !== null ? sim.players[sim.ball.owner] : null;
+          const gkCaught = !!owner && owner.team === 1 && owner.role === 'GK';
+          if (trainingFreekickWait > 2.8 || gkCaught) {
+            trainingFreekickAttempt++;
+            pendingTrainingFreekick = true;
+          }
+        }
+      }
       if (cur && cur.id === 'sprint') {
         if (active.sprinting && sim.ball.owner === active.id) {
           if (trainingLastPos) {
