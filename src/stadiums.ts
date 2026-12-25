@@ -12,9 +12,11 @@ export interface StadiumColors {
   board: string;
   boardText: string;
   homeKit: string;
+  homeKitSecondary: string;
   homeKitStroke: string;
   homeNumber: string;
   awayKit: string;
+  awayKitSecondary: string;
   awayKitStroke: string;
   awayNumber: string;
   homeGK: string;
@@ -52,12 +54,15 @@ export const STADIUMS: Record<string, StadiumTheme> = {
       crowd: ['#d7263d', '#1d3f8f', '#f2f5f7', '#e8b23a', '#3c6fd1', '#9aa4b2'],
       board: '#0e1a33',
       boardText: '#f2f5f7',
-      homeKit: '#d61f3c',
-      homeKitStroke: '#7f1024',
+      // ЦСКА: красно-синие; соперник — «Барселона»: сине-гранатовые.
+      homeKit: '#d21f3c',
+      homeKitSecondary: '#1e4fa3',
+      homeKitStroke: '#16264d',
       homeNumber: '#ffffff',
-      awayKit: '#f4f6f8',
-      awayKitStroke: '#0f766e',
-      awayNumber: '#14324a',
+      awayKit: '#1f3f9e',
+      awayKitSecondary: '#8f1d4d',
+      awayKitStroke: '#101a3a',
+      awayNumber: '#ffe9a8',
       homeGK: '#f4b942',
       homeGKStroke: '#9a6a0c',
       awayGK: '#1f9e7a',
