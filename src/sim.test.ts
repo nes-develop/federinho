@@ -15,7 +15,10 @@ import {
   abandonMatch,
   createMatch,
   createTraining,
+  startTrainingCorner,
+  startTrainingDefense,
   startTrainingFreekick,
+  startTrainingPenalty,
   emptyInput,
   kickoffTakerIndex,
   step,
@@ -195,8 +198,16 @@ describe('sim v0.1: пас, удар с зарядом, подкат', () => {
   it('рывок тратит выносливость и снижает скорость при усталости', () => {
     const s = startLive(9);
     const p = s.players[s.active];
+    for (const q of s.players) {
+      if (q.id === p.id) continue;
+      q.x = 52 + (q.id % 4) * 1.5;
+      q.y = 3 + (q.id % 6) * 6.5;
+      q.vx = 0;
+      q.vy = 0;
+    }
     p.x = 10;
     p.y = 20;
+    s.switchCooldown = 999;
     const inp: InputFrame = { ...emptyInput(), moveX: 1, moveY: 0, sprint: true };
     seconds(s, 1.2, inp);
     expect(p.stamina).toBeLessThan(90);
@@ -206,6 +217,8 @@ describe('sim v0.1: пас, удар с зарядом, подкат', () => {
     p.y = 20;
     p.vx = 0;
     p.vy = 0;
+    s.active = p.id;
+    s.switchCooldown = 999;
     seconds(s, 1.5, { ...emptyInput(), moveX: 1, moveY: 0 });
     const tiredSpeed = Math.hypot(p.vx, p.vy);
     p.stamina = 100;
@@ -213,6 +226,8 @@ describe('sim v0.1: пас, удар с зарядом, подкат', () => {
     p.y = 20;
     p.vx = 0;
     p.vy = 0;
+    s.active = p.id;
+    s.switchCooldown = 999;
     seconds(s, 1.5, { ...emptyInput(), moveX: 1, moveY: 0 });
     const freshSpeed = Math.hypot(p.vx, p.vy);
     expect(tiredSpeed).toBeLessThan(freshSpeed);
@@ -895,6 +910,72 @@ describe('sim v0.2: фолы, стандарты, прицел и трениро
     step(s, { ...emptyInput(), through: true, moveX: 1 });
     expect(s.passTarget).toBe(runner?.id);
     expect(active.passSupportTimer).toBeGreaterThan(0);
+  });
+
+  it('оборона: L отбирает мяч у соперника, а в тренировке обороны есть манекен с мячом', () => {
+    let won = false;
+    for (let seed = 1; seed <= 30 && !won; seed++) {
+      const s = startLive(seed);
+      for (const q of s.players) {
+        if (q.id === s.active) continue;
+        q.x = 50;
+        q.y = 5 + (q.id % 5) * 6;
+        q.vx = 0;
+        q.vy = 0;
+      }
+      const opp = s.players[TEAM_SIZE + 5];
+      opp.x = 30.5;
+      opp.y = PITCH_CY;
+      opp.dirX = -1;
+      opp.dirY = 0;
+      const active = s.players[s.active];
+      active.x = 29;
+      active.y = PITCH_CY;
+      s.ball.x = opp.x - 0.8;
+      s.ball.y = PITCH_CY;
+      s.ball.vx = 0;
+      s.ball.vy = 0;
+      s.ball.owner = opp.id;
+      s.ball.ownerTime = 1;
+      s.shootWasDown = false;
+      step(s, { ...emptyInput(), shoot: true });
+      if (s.events.some((e) => e.type === 'tackle' && e.team === 0 && e.won)) {
+        won = true;
+        expect(s.ball.owner).not.toBe(opp.id);
+      }
+    }
+    expect(won).toBe(true);
+
+    const t = createTraining({ seed: 501 });
+    startTrainingDefense(t);
+    const dummy = t.players[TEAM_SIZE + 5];
+    expect(t.ball.owner).toBe(dummy.id);
+    expect(t.players[t.active].team).toBe(0);
+    let tackled = false;
+    for (let i = 0; i < 200 && !tackled; i++) {
+      const act = t.players[t.active];
+      const dist = Math.hypot(act.x - t.ball.x, act.y - t.ball.y);
+      step(t, {
+        ...emptyInput(),
+        moveX: dist > 1.25 ? 1 : 0,
+        shoot: i % 2 === 0,
+      });
+      if (t.events.some((e) => e.type === 'tackle' && e.team === 0 && e.won)) tackled = true;
+    }
+    expect(tackled).toBe(true);
+  });
+
+  it('тренировка: угловой и пенальти ставятся отдельно', () => {
+    const a = createTraining({ seed: 502 });
+    startTrainingCorner(a, 0);
+    expect(a.phase).toBe('setpiece');
+    expect(a.restart?.type).toBe('corner');
+    expect(a.ball.x).toBeGreaterThan(FIELD_W - 1);
+    const b = createTraining({ seed: 503 });
+    startTrainingPenalty(b);
+    expect(b.phase).toBe('setpiece');
+    expect(b.restart?.type).toBe('freekick');
+    expect(Math.abs(b.ball.x - (FIELD_W - 8))).toBeLessThan(0.01);
   });
 
   it('тренировка: варианты точек штрафного различаются', () => {

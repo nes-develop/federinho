@@ -409,6 +409,7 @@ export class Renderer {
     stroke: string;
     number: string;
     shorts: string;
+    socks: string;
   } {
     const c = this.theme.colors;
     if (p.role === 'GK') {
@@ -419,6 +420,7 @@ export class Renderer {
             stroke: c.homeGKStroke,
             number: '#2b2308',
             shorts: c.homeGKStroke,
+            socks: '#f4f6fa',
           }
         : {
             fill: c.awayGK,
@@ -426,6 +428,7 @@ export class Renderer {
             stroke: c.awayGKStroke,
             number: '#ffffff',
             shorts: c.awayGKStroke,
+            socks: '#e7edf2',
           };
     }
     return p.team === 0
@@ -434,14 +437,16 @@ export class Renderer {
           secondary: c.homeKitSecondary,
           stroke: c.homeKitStroke,
           number: c.homeNumber,
-          shorts: c.homeKitSecondary,
+          shorts: mixColor(c.homeKitSecondary, '#000000', 0.2),
+          socks: '#f4f6fa',
         }
       : {
           fill: c.awayKit,
           secondary: c.awayKitSecondary,
           stroke: c.awayKitStroke,
           number: c.awayNumber,
-          shorts: mixColor(c.awayKitSecondary, '#000000', 0.25),
+          shorts: '#eef2f7',
+          socks: '#7a1745',
         };
   }
 
@@ -491,12 +496,12 @@ export class Renderer {
   private drawChibiFigure(
     ctx: CanvasRenderingContext2D,
     p: Player,
-    kit: { fill: string; secondary: string; stroke: string; number: string; shorts: string },
+    kit: { fill: string; secondary: string; stroke: string; number: string; shorts: string; socks: string },
     look: { skin: string; hair: string; style: number },
     speed: number,
     pose: 'run' | 'slide' | 'dive',
   ): void {
-    const sock = p.team === 0 ? '#f4f6fa' : '#e7edf2';
+    const sock = kit.socks;
     const bodyGrad = ctx.createLinearGradient(0, -0.34, 0, 0.14);
     bodyGrad.addColorStop(0, mixColor(kit.fill, '#ffffff', 0.28));
     bodyGrad.addColorStop(1, mixColor(kit.fill, '#000000', 0.32));
@@ -621,8 +626,8 @@ export class Renderer {
     ctx.clip();
     ctx.fillStyle = kit.secondary;
     ctx.globalAlpha = 0.92;
-    for (const sx of [-0.155, 0.02]) {
-      ctx.fillRect(sx, -0.35, 0.075, 0.5);
+    for (const sx of [-0.2, 0.15]) {
+      ctx.fillRect(sx, -0.35, 0.05, 0.5);
     }
     ctx.globalAlpha = 1;
     ctx.restore();

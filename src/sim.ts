@@ -12,7 +12,7 @@ export type Phase = 'kickoff' | 'playing' | 'goal' | 'halftime' | 'setpiece' | '
 export type Tactic = 0 | 1 | 2;
 export type FoulKind = 'slide' | 'collision' | 'handball';
 export type BallKickType = 'pass' | 'shot' | 'clear' | null;
-export type TrainingObjectiveId = 'sprint' | 'pass' | 'through' | 'goal' | 'freekick';
+export type TrainingObjectiveId = 'sprint' | 'pass' | 'through' | 'goal' | 'freekick' | 'corner' | 'penalty' | 'tackle';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
 export const DIFFICULTY_NAMES: Record<Difficulty, string> = {
@@ -182,6 +182,7 @@ export interface Player {
   runTimer: number;
   /** После паса игрок уходит в ширину, а не бежит за мячом (сек). */
   passSupportTimer: number;
+  tackleCooldown: number;
   gkApproaching: boolean;
   gkAttempted: boolean;
   gkReactTimer: number;
@@ -431,6 +432,7 @@ function makePlayer(team: Team, slot: number, sl: Slot): Player {
     diveDirY: 0,
     runTimer: 0,
     passSupportTimer: 0,
+    tackleCooldown: 0,
     gkApproaching: false,
     gkAttempted: false,
     gkReactTimer: 0,
@@ -1000,6 +1002,18 @@ function handleHumanKicks(s: SimState, input: InputFrame, dt: number): void {
     s.restart.team === 0 &&
     s.restart.taker === p.id;
   const shootEdge = input.shoot && !s.shootWasDown;
+  const ballOwner = b.owner !== null ? s.players[b.owner] : null;
+  // Как в FC: при обороне L — это отбор, при владении — удар.
+  if (ballOwner !== null && ballOwner.team === 1) {
+    if (shootEdge) attemptStandingTackle(s, p);
+    s.charging = false;
+    s.charge = 0;
+    s.aimX = 0;
+    s.aimY = 0;
+    s.aimSpin = 0;
+    s.shootWasDown = input.shoot;
+    return;
+  }
   const bSpeed = Math.hypot(b.vx, b.vy);
   const incoming = b.owner === null && bSpeed > 4 && d < 9 && d > 1.15;
 
@@ -1558,16 +1572,35 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
   const dSlot = SLOTS_222[p.slot];
   let tx: number;
   let ty: number;
-  const dSideY = (bf.y - PITCH_CY) * 0.35;
+  const ownHalf = bf.x < 30;
   if (p.role === 'FWD') {
-    tx = clamp(bf.x - 4 + shift * 0.3, 22, 38);
-    ty = clamp(dSlot.y + dSideY, 5, FIELD_H - 5);
+    tx = clamp(bf.x + (ownHalf ? 8 : 4) + shift * 0.2, 20, 36);
+    ty = clamp(PITCH_CY + (dSlot.y - PITCH_CY) * 0.7 + (bf.y - PITCH_CY) * 0.35, 5, FIELD_H - 5);
   } else if (p.role === 'MID') {
-    tx = clamp(bf.x - 10 + shift, 12, 36);
-    ty = clamp(dSlot.y + dSideY, 4, FIELD_H - 4);
+    tx = clamp(bf.x - 8 + shift, 12, 34);
+    ty = clamp(PITCH_CY + (dSlot.y - PITCH_CY) * 0.66 + (bf.y - PITCH_CY) * 0.5, 5, FIELD_H - 5);
   } else {
-    tx = clamp(bf.x - 16 + shift, 7, 25);
-    ty = clamp(dSlot.y + dSideY * 0.9, 3.5, FIELD_H - 3.5);
+    tx = clamp(bf.x - 15 + shift, 7, 24);
+    ty = clamp(PITCH_CY + (dSlot.y - PITCH_CY) * 0.6 + (bf.y - PITCH_CY) * 0.55, 5, FIELD_H - 5);
+  }
+  // Компактная опека: защитники и полузащитники держат ближайшего соперника со стороны своих ворот.
+  if (p.role !== 'FWD') {
+    let mark: Player | null = null;
+    let bestM = 8.0;
+    for (const o of s.players) {
+      if (o.team === team || o.role === 'GK') continue;
+      const of = framePos(team, o.x, o.y);
+      const d = Math.hypot(of.x - tx, of.y - ty);
+      if (d < bestM) {
+        bestM = d;
+        mark = o;
+      }
+    }
+    if (mark) {
+      const mf = framePos(team, mark.x, mark.y);
+      tx = tx * 0.5 + (mf.x - 2.2) * 0.5;
+      ty = ty * 0.5 + mf.y * 0.5;
+    }
   }
   const w = worldPos(team, clamp(tx, 3, FIELD_W - 3), clamp(ty, 3, FIELD_H - 3));
   const d = Math.hypot(w.x - p.x, w.y - p.y);
@@ -2408,6 +2441,7 @@ function startSetPiece(
   team: Team,
   x: number,
   y: number,
+  wall = true,
 ): void {
   const b = s.ball;
   b.x = x;
@@ -2441,6 +2475,7 @@ function startSetPiece(
     p.recoverTimer = 0;
     p.stumbleTimer = 0;
     p.kickCooldown = 0;
+    p.tackleCooldown = 0;
   }
 
   const goalX = team === 0 ? FIELD_W : 0;
@@ -2464,7 +2499,13 @@ function startSetPiece(
     taker.dirX = gdx / gd;
     taker.dirY = gdy / gd;
 
-    // Стенка из ИИ: 3 ближайших защитника на линии мяч -> свои ворота.
+    // Стенка из ИИ: 3 ближайших защитника на линии мяч -> свои ворота (для пенальти/тренировки — без стенки).
+    if (!wall) {
+      const defTeamOff: Team = team === 0 ? 1 : 0;
+      for (const p of s.players) {
+        if (p.team === defTeamOff && p.role !== 'GK' && p.x > FIELD_W + 1) continue;
+      }
+    } else {
     const defTeam: Team = team === 0 ? 1 : 0;
     const ownGoalX = defTeam === 0 ? 0 : FIELD_W;
     const toGoalX = ownGoalX - x;
@@ -2488,6 +2529,7 @@ function startSetPiece(
       p.dirX = -nx;
       p.dirY = -ny;
     });
+    }
   } else {
     takerIdx = nearestOutfieldIndex(s, team, x, y);
     const taker = s.players[takerIdx];
@@ -2815,6 +2857,108 @@ export function startTrainingFreekick(s: SimState, variant = 0): void {
   startSetPiece(s, 'freekick', 0, x, y);
 }
 
+/** Угловой в тренировке: разыграть и забить (или 15 с). */
+export function startTrainingCorner(s: SimState, variant = 0): void {
+  if (!s.training) return;
+  const cy = variant % 2 === 0 ? 0.35 : FIELD_H - 0.35;
+  startSetPiece(s, 'corner', 0, FIELD_W - 0.35, cy);
+}
+
+/** Пенальти в тренировке: удар с 8 м без стенки. */
+export function startTrainingPenalty(s: SimState): void {
+  if (!s.training) return;
+  startSetPiece(s, 'freekick', 0, FIELD_W - 8, PITCH_CY, false);
+}
+
+/** Оборона в тренировке: неподвижный соперник с мячом, нужно отобрать. */
+export function startTrainingDefense(s: SimState): void {
+  if (!s.training) return;
+  resetTrainingPositions(s);
+  const dummy = s.players[TEAM_SIZE + 5];
+  dummy.x = PITCH_CX + 3.2;
+  dummy.y = PITCH_CY;
+  dummy.vx = 0;
+  dummy.vy = 0;
+  dummy.dirX = -1;
+  dummy.dirY = 0;
+  dummy.runTimer = 0;
+  dummy.kickCooldown = 0;
+  const activeP = s.players[6];
+  activeP.x = PITCH_CX - 2.4;
+  activeP.y = PITCH_CY;
+  activeP.dirX = 1;
+  activeP.dirY = 0;
+  s.active = activeP.id;
+  const b = s.ball;
+  b.owner = dummy.id;
+  b.ownerTime = 1;
+  b.x = dummy.x - 0.82;
+  b.y = dummy.y;
+  b.vx = 0;
+  b.vy = 0;
+  b.kickType = null;
+  b.handChecked = false;
+  b.lastTouchTeam = 1;
+  b.lastTouchPlayer = dummy.id;
+}
+
+function attemptStandingTackle(s: SimState, p: Player): void {
+  if (
+    p.tackleCooldown > 0 ||
+    p.slideTimer > 0 ||
+    p.stumbleTimer > 0 ||
+    p.recoverTimer > 0 ||
+    p.role === 'GK'
+  ) {
+    return;
+  }
+  const b = s.ball;
+  const owner = b.owner !== null ? s.players[b.owner] : null;
+  if (!owner || owner.team === p.team) return;
+  if (owner.role === 'GK' && b.owner === owner.id) return; // вратаря с рук не отбираем
+  const dx = b.x - p.x;
+  const dy = b.y - p.y;
+  const d = Math.hypot(dx, dy);
+  if (d > 2.6 || d < 0.01) return;
+  const nx = dx / d;
+  const ny = dy / d;
+  p.dirX = nx;
+  p.dirY = ny;
+  p.vx += nx * 2.4;
+  p.vy += ny * 2.4;
+  p.stamina = Math.max(0, p.stamina - 6);
+  p.tackleCooldown = 0.85;
+  if (d <= 1.75) {
+    const chance = clamp(
+      0.64 + (p.stamina - owner.stamina) * 0.0015 + (s.training ? 0.2 : 0),
+      0.35,
+      0.88,
+    );
+    if (nextRand(s) < chance) {
+      const power = 6.0 + nextRand(s) * 1.8;
+      b.owner = null;
+      b.ownerTime = 0;
+      b.vx = nx * power + p.vx * 0.3;
+      b.vy = ny * power + p.vy * 0.3;
+      b.kickType = null;
+      b.handChecked = false;
+      b.lastTouchTeam = p.team;
+      b.lastTouchPlayer = p.id;
+      p.kickCooldown = Math.max(p.kickCooldown, 0.22);
+      p.tackleCooldown = 0.65;
+      owner.stumbleTimer = Math.max(owner.stumbleTimer, 0.28);
+      owner.vx *= 0.4;
+      owner.vy *= 0.4;
+      s.passTarget = null;
+      s.passTimer = 0;
+      s.events.push({ type: 'tackle', team: p.team, player: p.id, won: true });
+      return;
+    }
+  }
+  p.stumbleTimer = Math.max(p.stumbleTimer, 0.2);
+  s.events.push({ type: 'tackle', team: p.team, player: p.id, won: false });
+}
+
 function stepHalftime(s: SimState, dt: number): void {
   s.phaseTimer -= dt;
   if (s.phaseTimer > 0) return;
@@ -2908,6 +3052,7 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
     if (p.aiTimer > 0) p.aiTimer = Math.max(0, p.aiTimer - dt);
     if (p.runTimer > 0) p.runTimer = Math.max(0, p.runTimer - dt);
     if (p.passSupportTimer > 0) p.passSupportTimer = Math.max(0, p.passSupportTimer - dt);
+    if (p.tackleCooldown > 0) p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
     if (p.gkHoldTimer > 0) p.gkHoldTimer = Math.max(0, p.gkHoldTimer - dt);
     if (p.slideTimer > 0) {
       p.slideTimer -= dt;
