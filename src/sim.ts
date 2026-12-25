@@ -12,7 +12,7 @@ export type Phase = 'kickoff' | 'playing' | 'goal' | 'halftime' | 'setpiece' | '
 export type Tactic = 0 | 1 | 2;
 export type FoulKind = 'slide' | 'collision' | 'handball';
 export type BallKickType = 'pass' | 'shot' | 'clear' | null;
-export type TrainingObjectiveId = 'sprint' | 'pass' | 'through' | 'goal' | 'freekick' | 'corner' | 'penalty' | 'tackle';
+export type TrainingObjectiveId = 'sprint' | 'pass' | 'through' | 'goal' | 'freekick' | 'corner' | 'penalty' | 'tackle' | 'tackleSlide';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
 export const DIFFICULTY_NAMES: Record<Difficulty, string> = {
@@ -235,7 +235,7 @@ export type SimEvent =
   | { type: 'goal'; team: Team; scorer: number | null; minute: number }
   | { type: 'shot'; team: Team; player: number; charge: number }
   | { type: 'pass'; team: Team; player: number; target: number | null; through: boolean }
-  | { type: 'tackle'; team: Team; player: number; won: boolean }
+  | { type: 'tackle'; team: Team; player: number; won: boolean; kind?: 'standing' | 'slide' }
   | { type: 'save'; team: Team; player: number }
   | { type: 'post'; x: number; y: number }
   | { type: 'kickin'; team: Team }
@@ -282,6 +282,7 @@ export interface SimState {
   trainingFreekickStarted: boolean;
   /** Тренировка обороны: манекен с мячом активен и ведёт мяч. */
   trainingDefenseActive: boolean;
+  trainingDefenseLevel: number;
   /** Направление прицела активного игрока (видно при заряде и на стандартах). */
   aimX: number;
   aimY: number;
@@ -501,6 +502,7 @@ export function createMatch(
     training: false,
     trainingFreekickStarted: false,
     trainingDefenseActive: false,
+    trainingDefenseLevel: 0,
     aimX: 0,
     aimY: 0,
     aimSpin: 0,
@@ -1355,11 +1357,17 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
     if (!s.trainingDefenseActive) return ZERO_INTENT;
     // Соперник в тренировке обороны ведёт мяч и петляет, пока его не отберут.
     const pf = framePos(1, p.x, p.y);
+    const lvl = Math.max(0, Math.min(3, s.trainingDefenseLevel));
     const dirX = pf.x > FIELD_W - 12 ? -1 : 1;
-    const tx = clamp(pf.x + dirX * 8, 12, FIELD_W - 9);
-    const ty = clamp(PITCH_CY + Math.sin(s.elapsed * 1.15 + p.id) * 7.5, 6.5, FIELD_H - 6.5);
+    const tx = clamp(pf.x + dirX * (8 + lvl * 0.7), 12, FIELD_W - 9);
+    const ty = clamp(
+      PITCH_CY + Math.sin(s.elapsed * (1.15 + lvl * 0.22) + p.id) * (7.5 + lvl * 1.4),
+      6,
+      FIELD_H - 6,
+    );
     const w = worldPos(1, tx, ty);
-    if (b.owner === p.id || b.owner === null) return moveToward(p, w.x, w.y, false);
+    const speedOverride = 4.8 + lvl * 0.85;
+    if (b.owner === p.id || b.owner === null) return moveToward(p, w.x, w.y, false, speedOverride);
     return ZERO_INTENT;
   }
 
@@ -1941,7 +1949,7 @@ function processSlideTackles(s: SimState): void {
     p.kickCooldown = Math.max(p.kickCooldown, 0.32);
     s.passTarget = null;
     s.passTimer = 0;
-    s.events.push({ type: 'tackle', team: p.team, player: p.id, won: true });
+    s.events.push({ type: 'tackle', team: p.team, player: p.id, won: true, kind: 'slide' });
     if (oldOwner && oldOwner.team !== p.team && oldOwner.role !== 'GK') {
       oldOwner.stumbleTimer = Math.max(oldOwner.stumbleTimer, 0.3);
       oldOwner.vx += dx * 1.5;
@@ -2886,12 +2894,13 @@ export function startTrainingPenalty(s: SimState): void {
 }
 
 /** Оборона в тренировке: неподвижный соперник с мячом, нужно отобрать. */
-export function startTrainingDefense(s: SimState): void {
+export function startTrainingDefense(s: SimState, level = 0): void {
   if (!s.training) return;
   s.trainingDefenseActive = true;
+  s.trainingDefenseLevel = level;
   resetTrainingPositions(s);
   const dummy = s.players[TEAM_SIZE + 5];
-  dummy.x = PITCH_CX + 3.2;
+  dummy.x = PITCH_CX + 2.8 + Math.max(0, Math.min(3, level)) * 2.2;
   dummy.y = PITCH_CY;
   dummy.vx = 0;
   dummy.vy = 0;
@@ -2975,12 +2984,12 @@ function attemptStandingTackle(s: SimState, p: Player): void {
       owner.vy *= 0.4;
       s.passTarget = null;
       s.passTimer = 0;
-      s.events.push({ type: 'tackle', team: p.team, player: p.id, won: true });
+      s.events.push({ type: 'tackle', team: p.team, player: p.id, won: true, kind: 'standing' });
       return;
     }
   }
   p.stumbleTimer = Math.max(p.stumbleTimer, 0.2);
-  s.events.push({ type: 'tackle', team: p.team, player: p.id, won: false });
+  s.events.push({ type: 'tackle', team: p.team, player: p.id, won: false, kind: 'standing' });
 }
 
 function stepHalftime(s: SimState, dt: number): void {
@@ -3085,7 +3094,7 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
         p.recoverTimer = Math.max(p.recoverTimer, SLIDE_RECOVER);
         p.slideCooldown = Math.max(p.slideCooldown, 0.35);
         if (!p.slideWon) {
-          s.events.push({ type: 'tackle', team: p.team, player: p.id, won: false });
+          s.events.push({ type: 'tackle', team: p.team, player: p.id, won: false, kind: 'slide' });
         }
       }
     } else if (p.recoverTimer > 0) {

@@ -8,6 +8,7 @@ import {
   FIXED_DT,
   FORMATION_NAME,
   TACTIC_NAMES,
+  TEAM_SIZE,
   abandonMatch,
   createMatch,
   createTraining,
@@ -388,8 +389,10 @@ const TRAINING_SECTIONS: Record<TrainingSection, { title: string; objectives: Tr
   defense: {
     title: 'Оборона — отбор',
     objectives: [
-      { id: 'tackle', title: 'Отбор 1 из 2: догони соперника с мячом и нажми L' },
-      { id: 'tackle', title: 'Отбор 2 из 2: отбери мяч ещё раз (L или подкат J)' },
+      { id: 'tackle', title: 'Отбор 1 из 4: догони соперника с мячом и нажми L' },
+      { id: 'tackle', title: 'Отбор 2 из 4: соперник дальше и быстрее — догони и отбери (L)' },
+      { id: 'tackle', title: 'Отбор 3 из 4: не дай увести мяч к воротам — отбери (L)' },
+      { id: 'tackleSlide', title: 'Отбор 4 из 4: чистый подкат — отбери мяч кнопкой J' },
     ],
   },
 };
@@ -670,7 +673,7 @@ function openTrainingMenu(): void {
     { id: 'freekicks', icon: '🎯', title: 'Штрафные', desc: '2 штрафных с разных точек: прицел W/S, закрутка A/D, сила L. При промахе — новая точка.' },
     { id: 'corner', icon: '🚩', title: 'Угловой', desc: 'Разыграй угловой и забей: прострел K, навес I, удар L. До гола или 15 секунд.' },
     { id: 'penalty', icon: '🥅', title: 'Пенальти', desc: 'Удар с 8 метров без стенки: угол W/S, закрутка A/D, сила L.' },
-    { id: 'defense', icon: '🛡️', title: 'Оборона — отбор', desc: 'Соперник ведёт мяч — догони и отбери: L (или подкат J).' },
+    { id: 'defense', icon: '🛡️', title: 'Оборона — отбор', desc: '4 задания: догони соперника с мячом, он всё быстрее; в конце — чистый подкат J.' },
   ];
   openModal(
     'Тренировка',
@@ -726,7 +729,7 @@ function startTraining(section: TrainingSection = 'attack'): void {
   const s = createTraining({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
   });
-  if (section === 'defense') startTrainingDefense(s);
+  if (section === 'defense') startTrainingDefense(s, 0);
   sim = s;
   matchLogged = false;
   abandonedFlag = false;
@@ -775,7 +778,13 @@ function advanceTrainingObjective(id: TrainingObjectiveId): void {
   if (next && (next.id === 'freekick' || next.id === 'corner' || next.id === 'penalty')) {
     pendingTrainingFreekick = true;
   }
-  if (id === 'tackle' && next && next.id === 'tackle') pendingTrainingDefense = true;
+  if (
+    (id === 'tackle' || id === 'tackleSlide') &&
+    next &&
+    (next.id === 'tackle' || next.id === 'tackleSlide')
+  ) {
+    pendingTrainingDefense = true;
+  }
   renderTrainingPanel();
   if (!next) {
     completeTraining();
@@ -833,10 +842,18 @@ function loop(now: number): void {
       }
       if (pendingTrainingDefense) {
         pendingTrainingDefense = false;
-        startTrainingDefense(sim);
+        startTrainingDefense(sim, trainingObjectiveIndex);
       }
       const active = sim.players[sim.active];
       const cur = trainingObjectives[trainingObjectiveIndex];
+      if (
+        cur &&
+        (cur.id === 'tackle' || cur.id === 'tackleSlide') &&
+        !pendingTrainingDefense
+      ) {
+        const dummy = sim.players[TEAM_SIZE + 5];
+        if (sim.ball.owner !== dummy.id) pendingTrainingDefense = true;
+      }
       const isSetpieceObj =
         cur && (cur.id === 'freekick' || cur.id === 'corner' || cur.id === 'penalty');
       if (isSetpieceObj && !pendingTrainingFreekick) {
@@ -920,7 +937,11 @@ function handleSimEvents(): void {
       }
     } else if (ev.type === 'tackle') {
       if (trainingMode && ev.team === 0 && ev.won) {
-        advanceTrainingObjective('tackle');
+        const curId = trainingObjectives[trainingObjectiveIndex]?.id;
+        if (curId === 'tackle') advanceTrainingObjective('tackle');
+        else if (curId === 'tackleSlide' && ev.kind === 'slide') {
+          advanceTrainingObjective('tackleSlide');
+        }
       }
     } else if (ev.type === 'pass') {
       if (
