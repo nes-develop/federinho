@@ -10,6 +10,79 @@ export type Team = 0 | 1;
 export type Role = 'GK' | 'DEF' | 'MID' | 'FWD';
 export type Phase = 'kickoff' | 'playing' | 'goal' | 'halftime' | 'ended';
 export type Tactic = 0 | 1 | 2;
+export type Difficulty = 'easy' | 'medium' | 'hard';
+
+export const DIFFICULTY_NAMES: Record<Difficulty, string> = {
+  easy: 'Лёгкий',
+  medium: 'Средний',
+  hard: 'Сложный',
+};
+
+interface DifficultyTuning {
+  aiSpeed: number;
+  aiDecisionMin: number;
+  aiDecisionMax: number;
+  aiControlDelay: number;
+  aiPassError: number;
+  aiShootFactor: number;
+  aiSlideChance: number;
+  /** Насколько легче/сложнее сохранить мяч нашему вратарю (team 0). */
+  homeGkSaveBonus: number;
+  /** Насколько слабее вратарь соперника (team 1). */
+  awayGkSaveNerf: number;
+  homeGkReactBonus: number;
+  awayGkReactPenalty: number;
+  homeGkDive: number;
+  awayGkDive: number;
+}
+
+const DIFFICULTY_TUNING: Record<Difficulty, DifficultyTuning> = {
+  easy: {
+    aiSpeed: 0.84,
+    aiDecisionMin: 0.3,
+    aiDecisionMax: 0.5,
+    aiControlDelay: 0.45,
+    aiPassError: 0.09,
+    aiShootFactor: 0.6,
+    aiSlideChance: 0.002,
+    homeGkSaveBonus: 0.1,
+    awayGkSaveNerf: 0.12,
+    homeGkReactBonus: 0.04,
+    awayGkReactPenalty: 0.07,
+    homeGkDive: 10.4,
+    awayGkDive: 7.8,
+  },
+  medium: {
+    aiSpeed: 0.93,
+    aiDecisionMin: 0.2,
+    aiDecisionMax: 0.38,
+    aiControlDelay: 0.34,
+    aiPassError: 0.065,
+    aiShootFactor: 1,
+    aiSlideChance: 0.014,
+    homeGkSaveBonus: 0.05,
+    awayGkSaveNerf: 0.02,
+    homeGkReactBonus: 0.025,
+    awayGkReactPenalty: 0.015,
+    homeGkDive: 10.0,
+    awayGkDive: 9.2,
+  },
+  hard: {
+    aiSpeed: 0.99,
+    aiDecisionMin: 0.14,
+    aiDecisionMax: 0.25,
+    aiControlDelay: 0.26,
+    aiPassError: 0.048,
+    aiShootFactor: 1.15,
+    aiSlideChance: 0.024,
+    homeGkSaveBonus: 0,
+    awayGkSaveNerf: 0,
+    homeGkReactBonus: 0,
+    awayGkReactPenalty: -0.03,
+    homeGkDive: 9.6,
+    awayGkDive: 10.4,
+  },
+};
 
 export const FIXED_DT = 1 / 60;
 
@@ -169,6 +242,7 @@ export interface SimState {
   elapsed: number;
   phase: Phase;
   phaseTimer: number;
+  difficulty: Difficulty;
   players: Player[];
   ball: Ball;
   score: [number, number];
@@ -319,8 +393,11 @@ function makePlayer(team: Team, slot: number, sl: Slot): Player {
   };
 }
 
-export function createMatch(opts: { seed?: number; halfDuration?: number } = {}): SimState {
+export function createMatch(
+  opts: { seed?: number; halfDuration?: number; difficulty?: Difficulty } = {},
+): SimState {
   const seed = (opts.seed ?? 1234567) | 0;
+  const difficulty = opts.difficulty ?? 'medium';
   const players: Player[] = [];
   for (const team of [0, 1] as Team[]) {
     for (let slot = 0; slot < SLOTS_222.length; slot++) {
@@ -337,6 +414,7 @@ export function createMatch(opts: { seed?: number; halfDuration?: number } = {})
     elapsed: 0,
     phase: 'kickoff',
     phaseTimer: KICKOFF_TIME,
+    difficulty,
     players,
     ball: {
       x: PITCH_CX,
@@ -877,8 +955,11 @@ function aiOwnerDecision(s: SimState, p: Player): void {
     if (o.team !== p.team) pressure = Math.min(pressure, Math.hypot(o.x - p.x, o.y - p.y));
   }
 
+  const tuning = DIFFICULTY_TUNING[s.difficulty];
+
   if (dGoal < 24 && Math.abs(p.y - PITCH_CY) < 15) {
-    const shootProb = dGoal < 11 ? 0.7 : dGoal < 17 ? 0.42 : 0.22;
+    const shootProb =
+      Math.min(0.95, (dGoal < 11 ? 0.7 : dGoal < 17 ? 0.42 : 0.22) * tuning.aiShootFactor);
     if ((pressure < 2.8 || dGoal < 14) && nextRand(s) < shootProb) {
       const charge = clamp(0.3 + dGoal / 38, 0.32, 0.84);
       const lat = (nextRand(s) * 2 - 1) * (GOAL_HALF - 1.1);
@@ -891,7 +972,7 @@ function aiOwnerDecision(s: SimState, p: Player): void {
   if (pressure < 2.6 || nextRand(s) < 0.14) {
     const forwardPref = pressure < 1.7 || nextRand(s) < 0.55;
     const err =
-      0.065 + (pressure < 1.6 ? 0.025 : 0) + Math.min(0.035, dGoal * 0.0008);
+      tuning.aiPassError + (pressure < 1.6 ? 0.025 : 0) + Math.min(0.035, dGoal * 0.0008);
     if (aiPass(s, p, forwardPref, pressure < 1.3, err)) {
       p.aiTimer = 0.6;
     }
@@ -907,12 +988,15 @@ function presserIds(s: SimState, team: Team): number[] {
 }
 
 function defenderPressCount(s: SimState, team: Team): number {
+  const bf = framePos(team, s.ball.x, s.ball.y);
   if (team === 0) {
     if (s.tactic === 0) return 2;
     if (s.tactic === 2) return 1;
+    return bf.x < 14 ? 2 : 1;
   }
-  // «Баланс» и ИИ: один прессингующий; второй подключается только у своей штрафной.
-  const bf = framePos(team, s.ball.x, s.ball.y);
+  // ИИ соперника: сложность меняет интенсивность прессинга.
+  if (s.difficulty === 'easy') return bf.x >= 28 ? 1 : 0;
+  if (s.difficulty === 'hard') return bf.x < 32 ? 2 : 1;
   return bf.x < 14 ? 2 : 1;
 }
 
@@ -946,7 +1030,13 @@ function gkMove(s: SimState, p: Player): MoveIntent {
     if (!p.gkApproaching) {
       p.gkApproaching = true;
       p.gkAttempted = false;
-      p.gkReactTimer = 0.16 + Math.min(0.08, Math.hypot(b.vx, b.vy) * 0.003);
+      const tr = DIFFICULTY_TUNING[s.difficulty];
+      let react = 0.1 + Math.min(0.05, Math.hypot(b.vx, b.vy) * 0.002);
+      react =
+        p.team === 0
+          ? Math.max(0.04, react - tr.homeGkReactBonus)
+          : Math.max(0.04, react + tr.awayGkReactPenalty);
+      p.gkReactTimer = react;
     }
     if (p.gkReactTimer <= 0) {
       const planeX = ownX + inward * 0.55;
@@ -974,7 +1064,9 @@ function gkMove(s: SimState, p: Player): MoveIntent {
     p.gkAttempted = false;
     p.gkReactTimer = 0;
   }
-  return moveToward(p, targetX, targetY, false, urgent ? 9.5 : undefined);
+  const tr = DIFFICULTY_TUNING[s.difficulty];
+  const diveSpeed = p.team === 0 ? tr.homeGkDive : tr.awayGkDive;
+  return moveToward(p, targetX, targetY, false, urgent ? diveSpeed : undefined);
 }
 
 function computeAIMove(s: SimState, p: Player): MoveIntent {
@@ -1094,9 +1186,11 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
     !!owner && owner.role === 'GK' && owner.team !== team;
   const press = presserIds(s, team);
   const rank = press.indexOf(p.id);
+  const pressCount = defenderPressCount(s, team);
 
-  if (!owner && !keeperHolding) {
-    const chaseLimit = rank === 1 && Math.hypot(p.x - b.x, p.y - b.y) < 16;
+  if (!owner && !keeperHolding && pressCount > 0) {
+    const chaseLimit =
+      pressCount > 1 && rank === 1 && Math.hypot(p.x - b.x, p.y - b.y) < 16;
     if (rank === 0 || chaseLimit) {
       const tx = clamp(b.x + b.vx * 0.2, 0.5, FIELD_W - 0.5);
       const ty = clamp(b.y + b.vy * 0.2, 0.5, FIELD_H - 0.5);
@@ -1109,7 +1203,7 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
     owner &&
     owner.team !== team &&
     rank >= 0 &&
-    rank < defenderPressCount(s, team)
+    rank < pressCount
   ) {
     const tx = clamp(b.x + b.vx * 0.16, 0.5, FIELD_W - 0.5);
     const ty = clamp(b.y + b.vy * 0.16, 0.5, FIELD_H - 0.5);
@@ -1150,7 +1244,9 @@ function maybeAISlide(s: SimState, p: Player): void {
   const press = presserIds(s, p.team);
   const rank = press.indexOf(p.id);
   if (rank < 0 || rank >= defenderPressCount(s, p.team)) return;
-  if (nextRand(s) < 0.014) {
+  const tuning = DIFFICULTY_TUNING[s.difficulty];
+  const slideChance = p.team === 1 ? tuning.aiSlideChance : 0.014;
+  if (nextRand(s) < slideChance) {
     const px = b.x + b.vx * 0.12;
     const py = b.y + b.vy * 0.12;
     triggerSlide(s, p, px - p.x, py - p.y);
@@ -1182,7 +1278,7 @@ function clampPlayerToField(p: Player): void {
   }
 }
 
-function integratePlayer(p: Player, it: MoveIntent, dt: number): void {
+function integratePlayer(s: SimState, p: Player, it: MoveIntent, dt: number): void {
   if (p.slideTimer > 0) {
     let sp = Math.hypot(p.vx, p.vy);
     const dec = 11.5 * dt;
@@ -1233,8 +1329,10 @@ function integratePlayer(p: Player, it: MoveIntent, dt: number): void {
     const base = ROLE_SPEED[p.role];
     const staminaFactor = 0.72 + 0.28 * (p.stamina / 100);
     let maxSpeed = it.speedOverride ?? base * staminaFactor;
-    // ИИ соперника чуть медленнее — v0.1 должна быть по силам ребёнку.
-    if (p.team === 1 && it.speedOverride === undefined) maxSpeed *= 0.93;
+    // Скорость ИИ соперника зависит от сложности (v0.1).
+    if (p.team === 1 && it.speedOverride === undefined) {
+      maxSpeed *= DIFFICULTY_TUNING[s.difficulty].aiSpeed;
+    }
     const canSprint = it.sprint && p.stamina > 1.5 && it.speedOverride === undefined;
     p.sprinting = canSprint && mag > 0.25;
     if (p.sprinting) maxSpeed *= SPRINT_MULT;
@@ -1468,17 +1566,22 @@ function aiTakeRestart(s: SimState): void {
 
 function aiActions(s: SimState): void {
   const b = s.ball;
+  const tuning = DIFFICULTY_TUNING[s.difficulty];
   for (const p of s.players) {
     if (p.id === s.active || p.role === 'GK') continue;
+    const controlDelay = p.team === 1 ? tuning.aiControlDelay : 0.34;
     if (
       b.owner === p.id &&
-      b.ownerTime > 0.34 &&
+      b.ownerTime > controlDelay &&
       p.kickCooldown <= 0 &&
       p.slideTimer <= 0 &&
       p.stumbleTimer <= 0
     ) {
       if (p.aiTimer <= 0) {
-        p.aiTimer = 0.2 + nextRand(s) * 0.18;
+        p.aiTimer =
+          p.team === 1
+            ? tuning.aiDecisionMin + nextRand(s) * (tuning.aiDecisionMax - tuning.aiDecisionMin)
+            : 0.2 + nextRand(s) * 0.18;
         aiOwnerDecision(s, p);
       }
     }
@@ -1533,13 +1636,15 @@ function goalkeeperSaves(s: SimState): void {
       continue;
     }
     if (Math.abs(b.x - ownX) > 13) continue;
-    const reach = 1.05 + (gk.diveTimer > 0 ? 0.25 : 0);
+    const reach = 1.12 + (gk.diveTimer > 0 ? 0.32 : 0);
     const d = Math.hypot(gk.x - b.x, gk.y - b.y);
     if (d > reach) continue;
     if (gk.gkAttempted) continue;
     gk.gkAttempted = true;
     const power = clamp(speed / 27, 0, 1);
-    const chance = clamp(0.93 - 0.42 * power, 0.35, 0.94);
+    const tr = DIFFICULTY_TUNING[s.difficulty];
+    const saveMod = team === 0 ? tr.homeGkSaveBonus : -tr.awayGkSaveNerf;
+    const chance = clamp(0.96 - 0.38 * power + saveMod, 0.25, 0.97);
     if (nextRand(s) > chance) continue;
     s.stats.saves[team]++;
     s.events.push({ type: 'save', team, player: gk.id });
@@ -1985,7 +2090,7 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
   }
 
   for (const p of s.players) {
-    integratePlayer(p, intents[p.id], dt);
+    integratePlayer(s, p, intents[p.id], dt);
   }
   resolveCollisions(s);
   processSlideTackles(s);

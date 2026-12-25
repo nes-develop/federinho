@@ -407,6 +407,61 @@ input:focus-visible {
   margin: 0;
   color: #8fa7bf;
   font-size: 12px;
+  line-height: 1.45;
+}
+
+.field-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cfdcea;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.difficulty-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 2px;
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: #b9c9db;
+  padding: 9px 8px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.seg-btn:hover {
+  color: #fff;
+}
+
+.seg-btn.active {
+  background: linear-gradient(135deg, rgba(255, 83, 64, 0.92), rgba(177, 20, 44, 0.92));
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(214, 31, 60, 0.35);
+}
+
+.help-lead {
+  color: #dfe9f5 !important;
+  font-weight: 600;
 }
 
 .field-error {
@@ -1054,7 +1109,7 @@ kbd {
   display: grid;
   grid-template-columns: repeat(3, auto);
   grid-template-areas:
-    'switch sprint through'
+    '. sprint through'
     'slide pass shoot';
   align-items: center;
   justify-items: center;
@@ -1102,10 +1157,6 @@ kbd {
   height: 78px;
   font-size: 13px;
   background: linear-gradient(135deg, var(--red-bright), #c81e2f);
-}
-
-.tbtn[data-action='switch'] {
-  grid-area: switch;
 }
 
 .tbtn[data-action='sprint'] {

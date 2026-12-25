@@ -3,22 +3,26 @@ import { InputController } from './input';
 import { Renderer, type RenderSnapshot } from './render';
 import { DEFAULT_STADIUM_ID, STADIUMS, type StadiumTheme } from './stadiums';
 import {
+  DIFFICULTY_NAMES,
   FIXED_DT,
   FORMATION_NAME,
   TACTIC_NAMES,
   abandonMatch,
   createMatch,
   step,
+  type Difficulty,
   type SimState,
 } from './sim';
 import {
   addMatch,
   downloadLog,
+  getDifficulty,
   getLogSummary,
   getNickname,
   logEvent,
   logMatchEnd,
   logMatchStart,
+  setDifficulty,
   setNickname,
   type MatchRecord,
 } from './storage';
@@ -60,19 +64,25 @@ const STUBS: Record<string, { title: string; version: string; text: string }> = 
   },
 };
 
+const DIFFICULTY_DESCRIPTIONS: Record<Difficulty, string> = {
+  easy: 'Соперник медленнее и почти не прессингует, чаще ошибается в пасах; наш вратарь надёжнее. Для первых матчей.',
+  medium: 'Базовый ИИ как сейчас: один прессингующий, средняя скорость и точность.',
+  hard: 'Соперник быстрее, агрессивнее прессингует, чаще бьёт и точнее пасует.',
+};
+
 const HELP_HTML = `
+  <p class="help-lead">Управление как на геймпаде: левая рука — движение и рывок, правая — действия.</p>
   <div class="help-list">
     <div class="help-row"><span>Движение</span><b>WASD / стрелки / стик</b></div>
-    <div class="help-row"><span>Пас ближнему по направлению</span><b>Space / X</b></div>
-    <div class="help-row"><span>Пас вперёд (на ход)</span><b>F</b></div>
-    <div class="help-row"><span>Удар с зарядом (держать)</span><b>E</b></div>
-    <div class="help-row"><span>Рывок (тратит выносливость)</span><b>Shift</b></div>
-    <div class="help-row"><span>Подкат / отбор</span><b>Q</b></div>
-    <div class="help-row"><span>Смена игрока</span><b>Tab / R</b></div>
+    <div class="help-row"><span>Рывок (держать, тратит выносливость)</span><b>Shift</b></div>
+    <div class="help-row"><span>Пас ближнему по направлению</span><b>K (или Space)</b></div>
+    <div class="help-row"><span>Пас вперёд (на ход)</span><b>I</b></div>
+    <div class="help-row"><span>Удар с зарядом (держать)</span><b>L</b></div>
+    <div class="help-row"><span>Подкат / отбор</span><b>J</b></div>
     <div class="help-row"><span>Тактика: прессинг / баланс / назад</span><b>T</b></div>
     <div class="help-row"><span>Пауза</span><b>Esc / P</b></div>
   </div>
-  <p>Матч 6+1 (шесть полевых и вратарь), два тайма по 90 секунд. Ауты ногой, офсайда нет. Чем дольше держишь удар — тем сильнее бьёт игрок, но тем меньше точность. Если наш вратарь поймал мяч, управление переходит к нему: отдай пас или выбей мяч ударом. На телефоне появятся экранный джойстик и кнопки.</p>
+  <p>Матч 6+1 (шесть полевых и вратарь), два тайма по 90 секунд. Ауты ногой, офсайда нет. Чем дольше держишь удар — тем сильнее бьёт игрок, но тем меньше точность. Смена игрока автоматическая. Если наш вратарь поймал мяч, управление переходит к нему: отдай пас или выбей мяч ударом. На телефоне — экранный джойстик и кнопки.</p>
 `;
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -168,6 +178,15 @@ app.innerHTML = `
           <label for="name-input" class="sr-only">Никнейм</label>
           <input id="name-input" type="text" maxlength="16" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="Например, Федя" />
           <p class="field-hint">2–16 символов: буквы, цифры, пробел или дефис</p>
+          <div class="difficulty-block">
+            <span class="field-label" id="difficulty-label">Сложность ИИ</span>
+            <div class="segmented" role="radiogroup" aria-labelledby="difficulty-label">
+              <button type="button" class="seg-btn" data-difficulty="easy">Лёгкий</button>
+              <button type="button" class="seg-btn" data-difficulty="medium">Средний</button>
+              <button type="button" class="seg-btn" data-difficulty="hard">Сложный</button>
+            </div>
+            <p class="field-hint" id="difficulty-hint"></p>
+          </div>
           <p class="field-error" id="name-error" role="alert"></p>
           <button type="submit" class="btn btn-primary btn-big">Начать матч ⚽</button>
         </form>
@@ -194,10 +213,10 @@ app.innerHTML = `
         </div>
         <div class="hud-bottom">
           <div class="hints-panel" id="hints-panel">
-            <div class="hint-row"><kbd>WASD</kbd> / <kbd>стрелки</kbd> — движение</div>
-            <div class="hint-row"><kbd>Space</kbd> — пас · <kbd>F</kbd> — пас вперёд</div>
-            <div class="hint-row"><kbd>E</kbd> — удар (держать — сила) · <kbd>Q</kbd> — подкат</div>
-            <div class="hint-row"><kbd>Shift</kbd> — рывок · <kbd>Tab</kbd> — смена · <kbd>T</kbd> — тактика</div>
+            <div class="hint-row"><kbd>WASD</kbd> — движение · <kbd>Shift</kbd> — рывок</div>
+            <div class="hint-row"><kbd>K</kbd> / <kbd>Space</kbd> — пас · <kbd>I</kbd> — пас вперёд</div>
+            <div class="hint-row"><kbd>L</kbd> — удар (держать) · <kbd>J</kbd> — подкат</div>
+            <div class="hint-row"><kbd>T</kbd> — тактика · <kbd>Esc</kbd> — пауза</div>
           </div>
           <div class="bars">
             <div class="bar-row"><span class="bar-label">Выносливость</span><div class="bar"><div class="bar-fill stamina" id="bar-stamina"></div></div></div>
@@ -226,7 +245,6 @@ app.innerHTML = `
           <div class="joystick-knob" data-joystick-knob></div>
         </div>
         <div class="touch-buttons">
-          <button class="tbtn small" data-action="switch">Смена</button>
           <button class="tbtn small" data-action="sprint">Рывок</button>
           <button class="tbtn small" data-action="through">Вперёд</button>
           <button class="tbtn small" data-action="slide">Подкат</button>
@@ -279,6 +297,32 @@ const pauseOverlay = $<HTMLElement>('#pause-overlay');
 const pauseScoreLine = $<HTMLElement>('#pause-score-line');
 const touchControls = $<HTMLElement>('#touch-controls');
 const logCountEl = $<HTMLElement>('#log-count');
+const difficultyHint = $<HTMLElement>('#difficulty-hint');
+const difficultyButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>('.seg-btn[data-difficulty]'),
+);
+
+let selectedDifficulty: Difficulty = getDifficulty();
+
+function updateDifficultyUi(): void {
+  difficultyButtons.forEach((btn) => {
+    const active = btn.dataset.difficulty === selectedDifficulty;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+  difficultyHint.textContent = DIFFICULTY_DESCRIPTIONS[selectedDifficulty];
+}
+
+difficultyButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const d = btn.dataset.difficulty;
+    if (d === 'easy' || d === 'medium' || d === 'hard') {
+      selectedDifficulty = d;
+      setDifficulty(d);
+      updateDifficultyUi();
+    }
+  });
+});
 
 const input = new InputController();
 input.bindTouchControls(touchControls);
@@ -344,6 +388,8 @@ function showScreen(next: ScreenName): void {
   if (next === 'name') {
     nameInput.value = getNickname() ?? '';
     nameError.textContent = '';
+    selectedDifficulty = getDifficulty();
+    updateDifficultyUi();
     if (!isTouchDevice()) setTimeout(() => nameInput.focus(), 40);
   }
 }
@@ -427,6 +473,7 @@ function startMatch(nickname: string): void {
   matchNickname = nickname;
   sim = createMatch({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
+    difficulty: selectedDifficulty,
   });
   matchLogged = false;
   abandonedFlag = false;
@@ -446,6 +493,7 @@ function startMatch(nickname: string): void {
     stadiumId: theme.id,
     formation: FORMATION_NAME,
     mode: 'ai',
+    difficulty: selectedDifficulty,
   });
 
   showScreen('match');
@@ -532,6 +580,7 @@ function finalizeMatch(abandoned: boolean): void {
     duration: Math.round(sim.elapsed * 10) / 10,
     stadiumId: theme.id,
     formation: FORMATION_NAME,
+    difficulty: selectedDifficulty,
     completed: !abandoned,
     stats: {
       shotsFor: sim.stats.shots[0],
@@ -560,6 +609,8 @@ function showResult(record: MatchRecord): void {
   const mins = Math.floor(record.duration / 60);
   const secs = Math.round(record.duration % 60);
   const safeName = escapeHtml(record.nickname);
+  const recordDifficulty = record.difficulty ?? 'medium';
+  const safeDiffName = escapeHtml(DIFFICULTY_NAMES[recordDifficulty] ?? 'Средний');
   resultScreen.innerHTML = `
     <div class="result-card">
       <div class="result-emoji" aria-hidden="true">${record.completed ? emoji : abandonedEmoji}</div>
@@ -576,7 +627,7 @@ function showResult(record: MatchRecord): void {
         <div><span>Владение</span><b>${poss}%</b></div>
         <div><span>Время матча</span><b>${mins}:${String(secs).padStart(2, '0')}</b></div>
       </div>
-      <p class="result-meta">${theme.title} · расстановка ${record.formation} · результат сохранён в локальный лог</p>
+      <p class="result-meta">${theme.title} · расстановка ${record.formation} · сложность ${safeDiffName} · результат сохранён в локальный лог</p>
       <div class="modal-actions">
         <button class="btn btn-primary btn-big" id="btn-again">Играть ещё</button>
         <button class="btn" id="btn-to-menu">В меню</button>
@@ -675,13 +726,13 @@ function updateOverlays(s: SimState): void {
   if (s.phase === 'playing' && r && r.team === 0 && r.taker === s.active) {
     const touch = isTouchDevice();
     if (r.type === 'kickoff') {
-      hint = touch ? 'Разыграй мяч: ПАС или УДАР' : 'Разыграй мяч: Space — пас, зажми E — удар';
+      hint = touch ? 'Разыграй мяч: ПАС или УДАР' : 'Разыграй мяч: K — пас, зажми L — удар';
     } else if (r.type === 'kickin') {
       hint = touch
         ? 'Аут ногой: подойди к мячу и нажми ПАС или УДАР'
-        : 'Аут ногой: подойди к мячу и нажми Space (пас) или зажми E (удар)';
+        : 'Аут ногой: подойди к мячу и нажми K (пас) или зажми L (удар)';
     } else {
-      hint = touch ? 'Удар от ворот: нажми ПАС или УДАР' : 'Удар от ворот: Space — пас, зажми E — удар';
+      hint = touch ? 'Удар от ворот: нажми ПАС или УДАР' : 'Удар от ворот: K — пас, зажми L — удар';
     }
   }
   const ballOwner = s.ball.owner !== null ? s.players[s.ball.owner] : null;
@@ -695,7 +746,7 @@ function updateOverlays(s: SimState): void {
   ) {
     hint = isTouchDevice()
       ? 'Вратарь с мячом: ПАС — отдать, УДАР (держи) — выбить'
-      : 'Вратарь с мячом: Space — пас, зажми E — выбить';
+      : 'Вратарь с мячом: K — пас, зажми L — выбить';
   }
   restartHint.classList.toggle('hidden', !hint);
   if (hint) setText(restartHint, hint);

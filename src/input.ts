@@ -1,15 +1,19 @@
 /**
- * Ввод: клавиатура (одна рука на WASD) + экранный джойстик/кнопки для тача.
- * Клавиши:
- *  Движение — WASD / стрелки
- *  Рывок — Shift
- *  Пас — Space / X
- *  Пас вперёд (на ход) — F
- *  Удар (заряд при удержании) — E (альтернатива: J / Z)
- *  Подкат / отбор — Q (альтернатива: K / C)
- *  Смена игрока — Tab / R
- *  Тактика — T
- *  Пауза — Esc / P
+ * Ввод: две руки, как на геймпаде.
+ *
+ * Левая рука:
+ *   WASD / стрелки — движение
+ *   Shift — рывок (держать)
+ * Правая рука (ромб I/J/K/L, как кнопки геймпада):
+ *   I — пас вперёд (на ход)
+ *   J — подкат / отбор
+ *   K — пас (также Space)
+ *   L — удар, заряд при удержании
+ * Дополнительно:
+ *   T — тактика (прессинг / баланс / назад)
+ *   Esc / P — пауза
+ *
+ * Смена игрока — автоматическая (на ближайшего к мячу / на получателя паса).
  */
 
 export interface InputSample {
@@ -24,13 +28,12 @@ export interface InputSample {
   tactic: boolean;
 }
 
-type TouchAction = 'pass' | 'through' | 'shoot' | 'slide' | 'switch' | 'sprint' | 'tactic';
+type TouchAction = 'pass' | 'through' | 'shoot' | 'slide' | 'sprint' | 'tactic';
 
 interface EdgeState {
   pass: boolean;
   through: boolean;
   slide: boolean;
-  switch: boolean;
   tactic: boolean;
 }
 
@@ -41,7 +44,6 @@ export class InputController {
     pass: false,
     through: false,
     slide: false,
-    switch: false,
     tactic: false,
   };
   private touchMoveX = 0;
@@ -76,7 +78,7 @@ export class InputController {
 
   clear(): void {
     this.keys.clear();
-    this.edges = { pass: false, through: false, slide: false, switch: false, tactic: false };
+    this.edges = { pass: false, through: false, slide: false, tactic: false };
     this.touchMoveX = 0;
     this.touchMoveY = 0;
     this.touchShoot = false;
@@ -95,22 +97,16 @@ export class InputController {
       code === 'ArrowLeft' ||
       code === 'ArrowRight' ||
       code === 'Space' ||
-      code === 'Tab' ||
       code === 'ShiftLeft' ||
       code === 'ShiftRight' ||
       code === 'KeyW' ||
       code === 'KeyA' ||
       code === 'KeyS' ||
       code === 'KeyD' ||
-      code === 'KeyX' ||
-      code === 'KeyE' ||
-      code === 'KeyF' ||
-      code === 'KeyR' ||
+      code === 'KeyI' ||
       code === 'KeyJ' ||
-      code === 'KeyZ' ||
       code === 'KeyK' ||
-      code === 'KeyC' ||
-      code === 'KeyQ' ||
+      code === 'KeyL' ||
       code === 'KeyT'
     );
   }
@@ -130,21 +126,15 @@ export class InputController {
 
     this.keys.add(e.code);
     switch (e.code) {
+      case 'KeyK':
       case 'Space':
-      case 'KeyX':
         this.edges.pass = true;
         break;
-      case 'KeyF':
+      case 'KeyI':
         this.edges.through = true;
         break;
-      case 'KeyQ':
-      case 'KeyK':
-      case 'KeyC':
+      case 'KeyJ':
         this.edges.slide = true;
-        break;
-      case 'Tab':
-      case 'KeyR':
-        this.edges.switch = true;
         break;
       case 'KeyT':
         this.edges.tactic = true;
@@ -200,22 +190,20 @@ export class InputController {
       y = Math.max(-1, Math.min(1, ty));
     }
 
-    const shoot = this.down('KeyE', 'KeyJ', 'KeyZ') || this.touchShoot;
     const sample: InputSample = {
       moveX: x,
       moveY: y,
       sprint: this.down('ShiftLeft', 'ShiftRight') || this.touchSprint,
       pass: this.edges.pass,
       through: this.edges.through,
-      shoot,
+      shoot: this.down('KeyL') || this.touchShoot,
       slide: this.edges.slide,
-      switch: this.edges.switch,
+      switch: false,
       tactic: this.edges.tactic,
     };
     this.edges.pass = false;
     this.edges.through = false;
     this.edges.slide = false;
-    this.edges.switch = false;
     this.edges.tactic = false;
     return sample;
   }
@@ -295,9 +283,6 @@ export class InputController {
             break;
           case 'slide':
             this.edges.slide = true;
-            break;
-          case 'switch':
-            this.edges.switch = true;
             break;
           case 'sprint':
             this.touchSprint = true;

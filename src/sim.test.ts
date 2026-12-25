@@ -17,6 +17,7 @@ import {
   emptyInput,
   kickoffTakerIndex,
   step,
+  type Difficulty,
   type InputFrame,
   type SimState,
 } from './sim';
@@ -43,8 +44,8 @@ function skipKickoff(s: SimState): void {
   }
 }
 
-function startLive(seed = 7): SimState {
-  const s = createMatch({ seed });
+function startLive(seed = 7, difficulty: Difficulty = 'medium'): SimState {
+  const s = createMatch({ seed, difficulty });
   seconds(s, KICKOFF_TIME + 0.05);
   // снимаем рестарт кикоффа и делаем мяч свободным в центре
   s.restart = null;
@@ -498,6 +499,41 @@ describe('sim v0.1: таймы и завершение', () => {
     expect(spreadY).toBeGreaterThan(12);
     const ahead = mates.filter((m) => m.x > s.ball.x + 4).length;
     expect(ahead).toBeGreaterThanOrEqual(1);
+  });
+
+  it('уровни сложности: по умолчанию средний, скорость ИИ растёт от лёгкого к сложному', () => {
+    expect(createMatch().difficulty).toBe('medium');
+    expect(createMatch({ difficulty: 'easy' }).difficulty).toBe('easy');
+    const speeds = (['easy', 'medium', 'hard'] as Difficulty[]).map((diff) => {
+      const s = startLive(73, diff);
+      const p = s.players[TEAM_SIZE + 6];
+      for (const o of s.players) {
+        if (o.id === p.id) continue;
+        o.x = o.team === 1 ? 52 : 6;
+        o.y = 5 + (o.id % 6) * 4;
+        o.vx = 0;
+        o.vy = 0;
+      }
+      p.x = 30;
+      p.y = 20;
+      p.vx = 0;
+      p.vy = 0;
+      p.stamina = 100;
+      s.ball.x = 30.5;
+      s.ball.y = 20;
+      s.ball.vx = 0;
+      s.ball.vy = 0;
+      s.ball.owner = p.id;
+      s.ball.ownerTime = 0;
+      // не даём ИИ принять решение о пасе/ударе — меряем только скорость бега с мячом
+      for (let t = 0; t < 30; t++) {
+        p.aiTimer = 999;
+        step(s);
+      }
+      return Math.hypot(p.vx, p.vy);
+    });
+    expect(speeds[0]).toBeLessThan(speeds[1]);
+    expect(speeds[1]).toBeLessThan(speeds[2]);
   });
 
   it('досрочное завершение матча из паузы', () => {

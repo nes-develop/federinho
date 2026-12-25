@@ -4,6 +4,8 @@
  * Никаких персональных данных: только никнейм, id устройства и события.
  */
 
+import type { Difficulty } from './sim';
+
 export interface MatchRecord {
   id: string;
   playerId: string;
@@ -15,6 +17,7 @@ export interface MatchRecord {
   duration: number;
   stadiumId: string;
   formation: string;
+  difficulty?: Difficulty;
   createdAt: string;
   completed: boolean;
   stats: {
@@ -41,6 +44,7 @@ interface LocalStore {
   version: 1;
   deviceId: string;
   nickname: string | null;
+  difficulty: Difficulty;
   matches: MatchRecord[];
   events: LoggedEvent[];
 }
@@ -61,9 +65,14 @@ function freshStore(): LocalStore {
     version: 1,
     deviceId: uid(),
     nickname: null,
+    difficulty: 'medium',
     matches: [],
     events: [],
   };
+}
+
+function isDifficulty(value: unknown): value is Difficulty {
+  return value === 'easy' || value === 'medium' || value === 'hard';
 }
 
 let memoryStore: LocalStore | null = null;
@@ -94,6 +103,7 @@ function readStore(): LocalStore {
       version: 1,
       deviceId: typeof parsed.deviceId === 'string' && parsed.deviceId ? parsed.deviceId : base.deviceId,
       nickname: typeof parsed.nickname === 'string' ? parsed.nickname : null,
+      difficulty: isDifficulty(parsed.difficulty) ? parsed.difficulty : 'medium',
       matches: Array.isArray(parsed.matches) ? parsed.matches : [],
       events: Array.isArray(parsed.events) ? parsed.events : [],
     };
@@ -127,6 +137,16 @@ export function getDeviceId(): string {
 
 export function getNickname(): string | null {
   return readStore().nickname;
+}
+
+export function getDifficulty(): Difficulty {
+  return readStore().difficulty;
+}
+
+export function setDifficulty(difficulty: Difficulty): void {
+  const store = readStore();
+  store.difficulty = difficulty;
+  writeStore(store);
 }
 
 /**
@@ -191,6 +211,7 @@ export function logMatchStart(payload: {
   stadiumId: string;
   formation: string;
   mode: 'ai';
+  difficulty: Difficulty;
 }): void {
   logEvent('match_start', payload);
 }
@@ -206,6 +227,7 @@ export function logMatchEnd(record: MatchRecord): void {
     duration: record.duration,
     stadium_id: record.stadiumId,
     formation: record.formation,
+    difficulty: record.difficulty ?? 'medium',
     completed: record.completed,
     stats: record.stats,
   });
