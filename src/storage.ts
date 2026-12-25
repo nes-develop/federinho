@@ -45,6 +45,7 @@ interface LocalStore {
   deviceId: string;
   nickname: string | null;
   difficulty: Difficulty;
+  stadiumId: string;
   matches: MatchRecord[];
   events: LoggedEvent[];
 }
@@ -66,6 +67,7 @@ function freshStore(): LocalStore {
     deviceId: uid(),
     nickname: null,
     difficulty: 'medium',
+    stadiumId: 'veb-arena',
     matches: [],
     events: [],
   };
@@ -104,6 +106,8 @@ function readStore(): LocalStore {
       deviceId: typeof parsed.deviceId === 'string' && parsed.deviceId ? parsed.deviceId : base.deviceId,
       nickname: typeof parsed.nickname === 'string' ? parsed.nickname : null,
       difficulty: isDifficulty(parsed.difficulty) ? parsed.difficulty : 'medium',
+      stadiumId:
+        typeof parsed.stadiumId === 'string' && parsed.stadiumId ? parsed.stadiumId : 'veb-arena',
       matches: Array.isArray(parsed.matches) ? parsed.matches : [],
       events: Array.isArray(parsed.events) ? parsed.events : [],
     };
@@ -141,6 +145,16 @@ export function getNickname(): string | null {
 
 export function getDifficulty(): Difficulty {
   return readStore().difficulty;
+}
+
+export function getStadiumId(): string {
+  return readStore().stadiumId;
+}
+
+export function setStadiumId(id: string): void {
+  const store = readStore();
+  store.stadiumId = id;
+  writeStore(store);
 }
 
 export function setDifficulty(difficulty: Difficulty): void {

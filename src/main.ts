@@ -2,7 +2,7 @@ import './style.css';
 import { InputController } from './input';
 import { sound } from './sound';
 import { Renderer, type RenderSnapshot } from './render';
-import { DEFAULT_STADIUM_ID, STADIUMS, type StadiumTheme } from './stadiums';
+import { DEFAULT_STADIUM_ID, STADIUMS, STADIUM_LIST, type StadiumTheme } from './stadiums';
 import {
   DIFFICULTY_NAMES,
   FIXED_DT,
@@ -22,18 +22,20 @@ import {
   downloadLog,
   getDifficulty,
   getLogSummary,
+  getStadiumId,
   getNickname,
   logEvent,
   logMatchEnd,
   logMatchStart,
   setDifficulty,
   setNickname,
+  setStadiumId,
   type MatchRecord,
 } from './storage';
 
 type ScreenName = 'menu' | 'modes' | 'name' | 'match' | 'result';
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.3.0';
 
 const STUBS: Record<string, { title: string; version: string; text: string }> = {
   player: {
@@ -101,7 +103,7 @@ app.innerHTML = `
           <div class="logo-ball" aria-hidden="true">⚽</div>
           <h1>FEDERINHO</h1>
           <p class="tagline">детский онлайн-футбол</p>
-          <span class="version-badge">v0.2 · стандарты и фолы</span>
+          <span class="version-badge">v0.3 · стадионы</span>
         </div>
         <nav class="menu-list" aria-label="Главное меню">
           <button class="menu-btn primary" data-go="modes">
@@ -199,6 +201,11 @@ app.innerHTML = `
               <button type="button" class="seg-btn" data-difficulty="hard">Сложный</button>
             </div>
             <p class="field-hint" id="difficulty-hint"></p>
+          </div>
+          <div class="difficulty-block">
+            <label class="field-label" for="stadium-select">Стадион</label>
+            <select id="stadium-select" class="stadium-select"></select>
+            <p class="field-hint" id="stadium-hint"></p>
           </div>
           <p class="field-error" id="name-error" role="alert"></p>
           <button type="submit" class="btn btn-primary btn-big">Начать матч ⚽</button>
@@ -381,6 +388,27 @@ const difficultyButtons = Array.from(
 );
 
 let selectedDifficulty: Difficulty = getDifficulty();
+const stadiumSelect = $<HTMLSelectElement>('#stadium-select');
+const stadiumHint = $<HTMLElement>('#stadium-hint');
+let selectedStadiumId = STADIUMS[getStadiumId()] ? getStadiumId() : DEFAULT_STADIUM_ID;
+
+for (const st of STADIUM_LIST) {
+  const opt = document.createElement('option');
+  opt.value = st.id;
+  opt.textContent = `${st.title} — ${st.city}`;
+  stadiumSelect.appendChild(opt);
+}
+function updateStadiumUi(): void {
+  stadiumSelect.value = selectedStadiumId;
+  const st = STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!;
+  stadiumHint.textContent = `${st.title}, ${st.city}. Различия визуальные — правила и физика одинаковые.`;
+}
+stadiumSelect.addEventListener('change', () => {
+  selectedStadiumId = STADIUMS[stadiumSelect.value] ? stadiumSelect.value : DEFAULT_STADIUM_ID;
+  setStadiumId(selectedStadiumId);
+  updateStadiumUi();
+});
+updateStadiumUi();
 
 function updateDifficultyUi(): void {
   difficultyButtons.forEach((btn) => {
@@ -414,7 +442,7 @@ const isTouchDevice = (): boolean => {
 };
 if (isTouchDevice()) document.body.classList.add('touch-device');
 
-const theme: StadiumTheme = STADIUMS[DEFAULT_STADIUM_ID];
+let activeStadium: StadiumTheme = STADIUMS[DEFAULT_STADIUM_ID]!;
 
 let screen: ScreenName = 'menu';
 let sim: SimState | null = null;
@@ -474,6 +502,8 @@ function showScreen(next: ScreenName): void {
     nameError.textContent = '';
     selectedDifficulty = getDifficulty();
     updateDifficultyUi();
+    selectedStadiumId = STADIUMS[getStadiumId()] ? getStadiumId() : DEFAULT_STADIUM_ID;
+    updateStadiumUi();
     if (!isTouchDevice()) setTimeout(() => nameInput.focus(), 40);
   }
 }
@@ -569,6 +599,7 @@ function startMatch(nickname: string): void {
   trainingPanel.classList.add('hidden');
   trainingCompleteOverlay.classList.add('hidden');
   btnAbandon.textContent = 'Завершить матч';
+  activeStadium = STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!;
   sim = createMatch({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
     difficulty: selectedDifficulty,
@@ -588,14 +619,14 @@ function startMatch(nickname: string): void {
 
   logMatchStart({
     nickname,
-    stadiumId: theme.id,
+    stadiumId: activeStadium.id,
     formation: FORMATION_NAME,
     mode: 'ai',
     difficulty: selectedDifficulty,
   });
 
   showScreen('match');
-  renderer = new Renderer(canvas, theme);
+  renderer = new Renderer(canvas, activeStadium);
   renderer.resize();
   prevSnap = renderer.snapshot(sim);
 
@@ -672,6 +703,7 @@ function startTraining(section: TrainingSection = 'attack'): void {
   trainingFreekickKicked = false;
   trainingFreekickWait = 0;
   trainingFreekickWasShot = false;
+  activeStadium = STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!;
   const s = createTraining({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
   });
@@ -696,7 +728,7 @@ function startTraining(section: TrainingSection = 'attack'): void {
   trainingMode = true;
   matchScreen.classList.add('training-mode');
   trainingPanel.classList.remove('hidden');
-  renderer = new Renderer(canvas, theme);
+  renderer = new Renderer(canvas, activeStadium);
   renderer.resize();
   prevSnap = renderer.snapshot(s);
   input.clear();
@@ -918,7 +950,7 @@ function finalizeMatch(abandoned: boolean): void {
     scoreAgainst,
     result,
     duration: Math.round(sim.elapsed * 10) / 10,
-    stadiumId: theme.id,
+    stadiumId: activeStadium.id,
     formation: FORMATION_NAME,
     difficulty: selectedDifficulty,
     completed: !abandoned,
@@ -967,7 +999,7 @@ function showResult(record: MatchRecord): void {
         <div><span>Владение</span><b>${poss}%</b></div>
         <div><span>Время матча</span><b>${mins}:${String(secs).padStart(2, '0')}</b></div>
       </div>
-      <p class="result-meta">${theme.title} · расстановка ${record.formation} · сложность ${safeDiffName} · результат сохранён в локальный лог</p>
+      <p class="result-meta">${activeStadium.title} · расстановка ${record.formation} · сложность ${safeDiffName} · результат сохранён в локальный лог</p>
       <div class="modal-actions">
         <button class="btn btn-primary btn-big" id="btn-again">Играть ещё</button>
         <button class="btn" id="btn-to-menu">В меню</button>

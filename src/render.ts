@@ -61,7 +61,7 @@ function makeRng(seed: number): () => number {
 export class Renderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly theme: StadiumTheme;
+  private theme: StadiumTheme;
   private cw = 0;
   private ch = 0;
   private dpr = 1;
@@ -95,8 +95,10 @@ export class Renderer {
   }
 
   setTheme(theme: StadiumTheme): void {
-    // Тема пока одна (ВЭБ Арена, v0.1), но метод пригодится для v0.3.
-    void theme;
+    if (theme.id === this.theme.id) return;
+    this.theme = theme;
+    this.generateCrowd();
+    this.buildStaticLayer();
   }
 
   resize(): void {
@@ -214,11 +216,13 @@ export class Renderer {
       ctx.stroke();
     }
     // Цветовые сектора (красно-синие, как на ВЭБ Арене)
-    ctx.fillStyle = 'rgba(200,30,47,0.34)';
+    ctx.fillStyle = c.standsAccent;
+    ctx.globalAlpha = 0.34;
     ctx.fillRect(-6, -5.3, 17, 2.2);
     ctx.fillRect(FIELD_W - 11, FIELD_H + 3.0, 17, 2.2);
     ctx.fillRect(-6, FIELD_H + 3.0, 11, 2.2);
     ctx.fillRect(FIELD_W, -5.3, 11, 2.2);
+    ctx.globalAlpha = 1;
     ctx.fillStyle = 'rgba(255,255,255,0.10)';
     ctx.fillRect(14, -5.3, 5, 2.2);
     ctx.fillRect(FIELD_W - 19, FIELD_H + 3.0, 5, 2.2);
@@ -269,7 +273,7 @@ export class Renderer {
     ctx.globalAlpha = 1;
 
     // Газон: полосы + текстура
-    const stripes = 8;
+    const stripes = this.theme.pitchStripes || 8;
     const stripeW = FIELD_W / stripes;
     for (let i = 0; i < stripes; i++) {
       ctx.fillStyle = i % 2 === 0 ? c.pitchA : c.pitchB;
