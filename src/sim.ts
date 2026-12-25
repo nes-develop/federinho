@@ -439,6 +439,10 @@ function setupKickoff(s: SimState, kickoffTeam: Team): void {
 function manualSwitch(s: SimState): void {
   if (s.phase !== 'playing' || s.restart) return;
   const b = s.ball;
+  if (b.owner !== null) {
+    const owner = s.players[b.owner];
+    if (owner.team === 0 && owner.role === 'GK') return; // вратарём управляет игрок
+  }
   const cands = s.players
     .filter((p) => p.team === 0 && p.role !== 'GK')
     .sort((a, c) => Math.hypot(a.x - b.x, a.y - b.y) - Math.hypot(c.x - b.x, c.y - b.y));
@@ -451,23 +455,39 @@ function manualSwitch(s: SimState): void {
   s.charge = 0;
 }
 
+function setActivePlayer(s: SimState, id: number): void {
+  if (s.active === id) return;
+  s.active = id;
+  s.charging = false;
+  s.charge = 0;
+}
+
 function updateActive(s: SimState): void {
   if (s.phase !== 'playing') return;
   if (s.restart) {
-    if (s.restart.team === 0) s.active = s.restart.taker;
-    return;
-  }
-  if (s.manualControlTimer > 0) return;
-  if (s.passTimer > 0 && s.passTarget !== null) {
-    const t = s.players[s.passTarget];
-    if (t.team === 0 && s.active !== t.id) s.active = t.id;
+    if (s.restart.team === 0) setActivePlayer(s, s.restart.taker);
     return;
   }
   const b = s.ball;
   const owner = b.owner !== null ? s.players[b.owner] : null;
-  if (owner && owner.team === 0 && owner.role !== 'GK') {
+
+  // Наш вратарь поймал мяч — управление переходит к нему, ввод мяча за игроком.
+  if (owner && owner.team === 0 && owner.role === 'GK') {
+    setActivePlayer(s, owner.id);
+    s.manualControlTimer = 0;
+    s.switchCooldown = Math.max(s.switchCooldown, 0.2);
+    return;
+  }
+
+  if (s.manualControlTimer > 0) return;
+  if (s.passTimer > 0 && s.passTarget !== null) {
+    const t = s.players[s.passTarget];
+    if (t.team === 0) setActivePlayer(s, t.id);
+    return;
+  }
+  if (owner && owner.team === 0) {
     if (s.active !== owner.id) {
-      s.active = owner.id;
+      setActivePlayer(s, owner.id);
       s.switchCooldown = Math.max(s.switchCooldown, 0.2);
     }
     return;
@@ -485,7 +505,7 @@ function updateActive(s: SimState): void {
       cur.stumbleTimer > 0.2 ||
       dCand + 0.9 < dCur
     ) {
-      s.active = cand;
+      setActivePlayer(s, cand);
       s.switchCooldown = 0.45;
     }
   }
@@ -550,7 +570,7 @@ function doPass(
   s.passTimer = clamp(d / speed + 0.8, 0.8, 2.1);
   s.events.push({ type: 'pass', team: passer.team, player: passer.id, target: mate.id });
   if (passer.team === 0) {
-    s.active = mate.id;
+    setActivePlayer(s, mate.id);
     s.switchCooldown = 0.5;
     s.manualControlTimer = 0;
   }
@@ -858,21 +878,22 @@ function aiOwnerDecision(s: SimState, p: Player): void {
   }
 
   if (dGoal < 24 && Math.abs(p.y - PITCH_CY) < 15) {
-    const shootProb = dGoal < 11 ? 0.85 : dGoal < 17 ? 0.55 : 0.35;
-    if ((pressure < 3.2 || dGoal < 15) && nextRand(s) < shootProb) {
-      const charge = clamp(0.32 + dGoal / 36, 0.35, 0.9);
-      const lat = (nextRand(s) * 2 - 1) * (GOAL_HALF - 0.9);
+    const shootProb = dGoal < 11 ? 0.7 : dGoal < 17 ? 0.42 : 0.22;
+    if ((pressure < 2.8 || dGoal < 14) && nextRand(s) < shootProb) {
+      const charge = clamp(0.3 + dGoal / 38, 0.32, 0.84);
+      const lat = (nextRand(s) * 2 - 1) * (GOAL_HALF - 1.1);
       performShot(s, p, charge, goalX - b.x, PITCH_CY + lat - b.y);
-      p.aiTimer = 0.7;
+      p.aiTimer = 0.8;
       return;
     }
   }
 
-  if (pressure < 2.6 || nextRand(s) < 0.16) {
+  if (pressure < 2.6 || nextRand(s) < 0.14) {
     const forwardPref = pressure < 1.7 || nextRand(s) < 0.55;
-    const err = 0.05 + (pressure < 1.6 ? 0.025 : 0) + Math.min(0.03, dGoal * 0.0006);
+    const err =
+      0.065 + (pressure < 1.6 ? 0.025 : 0) + Math.min(0.035, dGoal * 0.0008);
     if (aiPass(s, p, forwardPref, pressure < 1.3, err)) {
-      p.aiTimer = 0.55;
+      p.aiTimer = 0.6;
     }
   }
 }
@@ -890,8 +911,9 @@ function defenderPressCount(s: SimState, team: Team): number {
     if (s.tactic === 0) return 2;
     if (s.tactic === 2) return 1;
   }
+  // «Баланс» и ИИ: один прессингующий; второй подключается только у своей штрафной.
   const bf = framePos(team, s.ball.x, s.ball.y);
-  return bf.x < 32 ? 2 : 1;
+  return bf.x < 14 ? 2 : 1;
 }
 
 function defenseLineShift(s: SimState, team: Team): number {
@@ -981,7 +1003,6 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
 
   const owner = b.owner !== null ? s.players[b.owner] : null;
   const bf = framePos(team, b.x, b.y);
-  const slot = SLOTS_222[p.slot];
 
   if (owner && owner.team === team) {
     if (owner.id === p.id) {
@@ -1008,19 +1029,61 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
       const sprint = p.stamina > 30;
       return moveToward(p, w.x, w.y, sprint, undefined, 0.1);
     }
-    // атака без мяча
+    // Атака без мяча: партнёры расходятся по ширине и глубине, не толпятся у мяча.
+    // Каждая роль держит свою зону, чтобы было с кем играть в стенку и на кого пасовать.
     let tx: number;
     let ty: number;
+    const ballSideY = (bf.y - PITCH_CY) * 0.25;
     if (p.role === 'FWD') {
-      tx = clamp(bf.x + 8, 28, FIELD_W - 12);
-      ty = clamp(slot.y + (bf.y - PITCH_CY) * 0.3, 5, FIELD_H - 5);
+      if (p.slot === 6) {
+        // центральный нападающий — ближе к воротам и к центру
+        tx = clamp(bf.x + 12, 30, FIELD_W - 6.5);
+        ty = clamp(PITCH_CY + 1.5 + ballSideY, 8, FIELD_H - 8);
+      } else {
+        // широкий нападающий — открывается у бровки/полуфланга
+        tx = clamp(bf.x + 8, 26, FIELD_W - 9);
+        ty = clamp(10.5 + ballSideY, 5.5, FIELD_H - 5.5);
+      }
     } else if (p.role === 'MID') {
-      tx = clamp(bf.x - 2, 16, FIELD_W - 20);
-      ty = clamp(slot.y + (bf.y - PITCH_CY) * 0.35, 4, FIELD_H - 4);
+      if (p.slot === 4) {
+        // атакующий полузащитник — впереди мяча, в свободной зоне
+        tx = clamp(bf.x + 2, 16, FIELD_W - 17);
+        ty = clamp(29 + ballSideY, 5, FIELD_H - 5);
+      } else {
+        // опорный/бокс-ту-бокс — поддерживает атаку сзади-сбоку
+        tx = clamp(bf.x - 7, 10, 32);
+        ty = clamp(11.5 + ballSideY, 5, FIELD_H - 5);
+      }
     } else {
-      tx = clamp(bf.x - 12, 9, 28);
-      ty = clamp(slot.y + (bf.y - PITCH_CY) * 0.35, 4, FIELD_H - 4);
+      // защитники — широко и глубоко, страхуют и предлагают перепас
+      tx = clamp(bf.x - 17, 7, 27);
+      ty = clamp(SLOTS_222[p.slot].y + ballSideY * 0.8, 4.5, FIELD_H - 4.5);
     }
+
+    // мягкое расталкивание от партнёров, чтобы не сбивались в кучу у мяча
+    for (const m of s.players) {
+      if (m.id === p.id || m.team !== team) continue;
+      const mf = framePos(team, m.x, m.y);
+      const dx = tx - mf.x;
+      const dy = ty - mf.y;
+      const d = Math.hypot(dx, dy);
+      const minGap = m.role === 'GK' ? 7 : 4.2;
+      if (d < minGap && d > 0.01) {
+        const push = (minGap - d) * 0.55;
+        tx += (dx / d) * push;
+        ty += (dy / d) * push;
+      }
+    }
+    // не встаём вплотную к мячу (если мяч у партнёра/у человека)
+    const dToBall = Math.hypot(tx - bf.x, ty - bf.y);
+    if (dToBall < 4.0 && dToBall > 0.01) {
+      const k = (4.0 - dToBall) / dToBall;
+      tx += (tx - bf.x) * k * 0.6;
+      ty += (ty - bf.y) * k * 0.6;
+    } else if (dToBall <= 0.01) {
+      ty += 5;
+    }
+
     const w = worldPos(team, clamp(tx, 3, FIELD_W - 3), clamp(ty, 3, FIELD_H - 3));
     const d = Math.hypot(w.x - p.x, w.y - p.y);
     return moveToward(p, w.x, w.y, d > 6 && p.stamina > 40);
@@ -1028,7 +1091,7 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
 
   // Мяч не у нашей команды (или свободный)
   const keeperHolding =
-    !!owner && owner.role === 'GK' && owner.gkHoldTimer > 0 && owner.team !== team;
+    !!owner && owner.role === 'GK' && owner.team !== team;
   const press = presserIds(s, team);
   const rank = press.indexOf(p.id);
 
@@ -1055,17 +1118,19 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
 
   // Оборонительная формация / зонная опека
   const shift = defenseLineShift(s, team);
+  const dSlot = SLOTS_222[p.slot];
   let tx: number;
   let ty: number;
+  const dSideY = (bf.y - PITCH_CY) * 0.35;
   if (p.role === 'FWD') {
-    tx = clamp(bf.x - 3 + shift * 0.3, 22, 38);
-    ty = clamp(slot.y + (bf.y - PITCH_CY) * 0.25, 5, FIELD_H - 5);
+    tx = clamp(bf.x - 4 + shift * 0.3, 22, 38);
+    ty = clamp(dSlot.y + dSideY, 5, FIELD_H - 5);
   } else if (p.role === 'MID') {
-    tx = clamp(bf.x - 9 + shift, 12, 36);
-    ty = clamp(slot.y + (bf.y - PITCH_CY) * 0.45, 4, FIELD_H - 4);
+    tx = clamp(bf.x - 10 + shift, 12, 36);
+    ty = clamp(dSlot.y + dSideY, 4, FIELD_H - 4);
   } else {
     tx = clamp(bf.x - 16 + shift, 7, 25);
-    ty = clamp(slot.y + (bf.y - PITCH_CY) * 0.5, 3.5, FIELD_H - 3.5);
+    ty = clamp(dSlot.y + dSideY * 0.9, 3.5, FIELD_H - 3.5);
   }
   const w = worldPos(team, clamp(tx, 3, FIELD_W - 3), clamp(ty, 3, FIELD_H - 3));
   const d = Math.hypot(w.x - p.x, w.y - p.y);
@@ -1077,7 +1142,7 @@ function maybeAISlide(s: SimState, p: Player): void {
   const b = s.ball;
   const owner = b.owner !== null ? s.players[b.owner] : null;
   if (!owner || owner.team === p.team) return;
-  if (owner.role === 'GK' && owner.gkHoldTimer > 0) return;
+  if (owner.role === 'GK') return;
   const d = Math.hypot(p.x - b.x, p.y - b.y);
   if (d < 1.2 || d > 3.0) return;
   const pf = framePos(p.team, p.x, p.y);
@@ -1085,7 +1150,7 @@ function maybeAISlide(s: SimState, p: Player): void {
   const press = presserIds(s, p.team);
   const rank = press.indexOf(p.id);
   if (rank < 0 || rank >= defenderPressCount(s, p.team)) return;
-  if (nextRand(s) < 0.022) {
+  if (nextRand(s) < 0.014) {
     const px = b.x + b.vx * 0.12;
     const py = b.y + b.vy * 0.12;
     triggerSlide(s, p, px - p.x, py - p.y);
@@ -1168,6 +1233,8 @@ function integratePlayer(p: Player, it: MoveIntent, dt: number): void {
     const base = ROLE_SPEED[p.role];
     const staminaFactor = 0.72 + 0.28 * (p.stamina / 100);
     let maxSpeed = it.speedOverride ?? base * staminaFactor;
+    // ИИ соперника чуть медленнее — v0.1 должна быть по силам ребёнку.
+    if (p.team === 1 && it.speedOverride === undefined) maxSpeed *= 0.93;
     const canSprint = it.sprint && p.stamina > 1.5 && it.speedOverride === undefined;
     p.sprinting = canSprint && mag > 0.25;
     if (p.sprinting) maxSpeed *= SPRINT_MULT;
@@ -1264,8 +1331,8 @@ function resolveCollisions(s: SimState): void {
           c.slideHit = true;
         }
 
-        const aHolding = a.role === 'GK' && a.gkHoldTimer > 0;
-        const cHolding = c.role === 'GK' && c.gkHoldTimer > 0;
+        const aHolding = a.role === 'GK' && b.owner === a.id;
+        const cHolding = c.role === 'GK' && b.owner === c.id;
         if (!aHolding && b.owner === a.id && b.ownerTime > 0.35) {
           b.owner = null;
           b.ownerTime = 0;
@@ -1294,7 +1361,7 @@ function processSlideTackles(s: SimState): void {
   if (b.owner !== null) {
     const holder = s.players[b.owner];
     // Вратарь с мячом в руках защищён от подкатов.
-    if (holder.role === 'GK' && holder.gkHoldTimer > 0) return;
+    if (holder.role === 'GK') return;
   }
   for (const p of s.players) {
     if (p.slideTimer <= 0 || p.slideWon) continue;
@@ -1336,7 +1403,7 @@ function updateBallControl(s: SimState, dt: number): void {
   b.ownerTime += dt;
   if (b.owner !== null) {
     const o = s.players[b.owner];
-    if (o.gkHoldTimer > 0) return;
+    if (o.role === 'GK') return;
     const d = Math.hypot(o.x - b.x, o.y - b.y);
     if (o.slideTimer > 0 || o.stumbleTimer > 0 || d > 2.0) {
       b.owner = null;
@@ -1405,13 +1472,13 @@ function aiActions(s: SimState): void {
     if (p.id === s.active || p.role === 'GK') continue;
     if (
       b.owner === p.id &&
-      b.ownerTime > 0.28 &&
+      b.ownerTime > 0.34 &&
       p.kickCooldown <= 0 &&
       p.slideTimer <= 0 &&
       p.stumbleTimer <= 0
     ) {
       if (p.aiTimer <= 0) {
-        p.aiTimer = 0.14 + nextRand(s) * 0.14;
+        p.aiTimer = 0.2 + nextRand(s) * 0.18;
         aiOwnerDecision(s, p);
       }
     }
@@ -1423,20 +1490,24 @@ function updateGoalkeepers(s: SimState): void {
   for (const team of [0, 1] as Team[]) {
     const gk = s.players[team * TEAM_SIZE];
     if (b.owner === gk.id) {
-      if (gk.gkHoldTimer > 0) {
-        const inward = team === 0 ? 1 : -1;
-        b.x = clamp(gk.x + inward * 0.7, 0.5, FIELD_W - 0.5);
-        b.y = clamp(gk.y, 1, FIELD_H - 1);
-        b.vx = 0;
-        b.vy = 0;
-        b.spin = 0;
-      } else if (gk.kickCooldown <= 0) {
+      const inward = team === 0 ? 1 : -1;
+      b.x = clamp(gk.x + inward * 0.7, 0.5, FIELD_W - 0.5);
+      b.y = clamp(gk.y, 1, FIELD_H - 1);
+      b.vx = 0;
+      b.vy = 0;
+      b.spin = 0;
+      if (team === 0) {
+        // Вратарём нашей команды управляет игрок: сам отдаёт пас или выбивает мяч.
+        continue;
+      }
+      if (gk.gkHoldTimer > 0) continue;
+      if (gk.kickCooldown <= 0) {
         b.owner = null;
         b.ownerTime = 0;
         const forwardPref = nextRand(s) < 0.6;
         const ok = aiPass(s, gk, forwardPref, true, 0.05);
         if (!ok) {
-          kickBall(s, gk, (team === 0 ? 1 : -1) * attackDir(team), 0, 12, 0);
+          kickBall(s, gk, attackDir(team), 0, 12, 0);
           s.events.push({ type: 'pass', team, player: gk.id, target: null });
         }
         gk.kickCooldown = 0.4;
@@ -1483,7 +1554,16 @@ function goalkeeperSaves(s: SimState): void {
       b.spin = 0;
       b.lastTouchTeam = team;
       b.lastTouchPlayer = gk.id;
-      gk.gkHoldTimer = 1.05;
+      if (team === 0) {
+        // Наш вратарь: мяч в руках, ввод — по кнопке игрока.
+        gk.gkHoldTimer = 0;
+        gk.dirX = 1;
+        gk.dirY = 0;
+        setActivePlayer(s, gk.id);
+        s.switchCooldown = Math.max(s.switchCooldown, 0.25);
+      } else {
+        gk.gkHoldTimer = 1.2;
+      }
     } else {
       const inward = team === 0 ? 1 : -1;
       b.vx = inward * (3.8 + nextRand(s) * 2.8);
@@ -1529,7 +1609,7 @@ function moveBall(s: SimState, dt: number): void {
   const b = s.ball;
   if (b.owner !== null) {
     const o = s.players[b.owner];
-    if (o.gkHoldTimer > 0) return;
+    if (o.role === 'GK') return;
     const footX = o.x + o.dirX * 0.82;
     const footY = o.y + o.dirY * 0.82;
     let vx = o.vx + (footX - b.x) * 14;
@@ -1871,21 +1951,27 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
   if (input.switch) manualSwitch(s);
 
   const active = s.players[s.active];
-  if (input.slide && !s.restart && canSlide(active)) {
+  const gkHolding = active.role === 'GK' && s.ball.owner === active.id;
+  if (input.slide && !s.restart && !gkHolding && active.role !== 'GK' && canSlide(active)) {
     triggerSlide(s, active, input.moveX, input.moveY);
   }
 
   const intents: MoveIntent[] = new Array(s.players.length);
   for (const p of s.players) {
     if (p.id === s.active) {
-      let mx = input.moveX;
-      let my = input.moveY;
-      const l = Math.hypot(mx, my);
-      if (l > 1) {
-        mx /= l;
-        my /= l;
+      if (p.role === 'GK' && s.ball.owner === p.id) {
+        // вратарь с мячом в руках стоит на месте и ждёт пас/вынос
+        intents[p.id] = ZERO_INTENT;
+      } else {
+        let mx = input.moveX;
+        let my = input.moveY;
+        const l = Math.hypot(mx, my);
+        if (l > 1) {
+          mx /= l;
+          my /= l;
+        }
+        intents[p.id] = makeIntent(mx, my, input.sprint);
       }
-      intents[p.id] = makeIntent(mx, my, input.sprint);
     } else {
       intents[p.id] = computeAIMove(s, p);
     }

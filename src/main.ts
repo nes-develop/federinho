@@ -64,15 +64,15 @@ const HELP_HTML = `
   <div class="help-list">
     <div class="help-row"><span>Движение</span><b>WASD / стрелки / стик</b></div>
     <div class="help-row"><span>Пас ближнему по направлению</span><b>Space / X</b></div>
-    <div class="help-row"><span>Пас вперёд (на ход)</span><b>E</b></div>
-    <div class="help-row"><span>Удар с зарядом (держать)</span><b>J / Z</b></div>
+    <div class="help-row"><span>Пас вперёд (на ход)</span><b>F</b></div>
+    <div class="help-row"><span>Удар с зарядом (держать)</span><b>E</b></div>
     <div class="help-row"><span>Рывок (тратит выносливость)</span><b>Shift</b></div>
-    <div class="help-row"><span>Подкат / отбор</span><b>K / C</b></div>
-    <div class="help-row"><span>Смена игрока</span><b>Tab / Q</b></div>
+    <div class="help-row"><span>Подкат / отбор</span><b>Q</b></div>
+    <div class="help-row"><span>Смена игрока</span><b>Tab / R</b></div>
     <div class="help-row"><span>Тактика: прессинг / баланс / назад</span><b>T</b></div>
     <div class="help-row"><span>Пауза</span><b>Esc / P</b></div>
   </div>
-  <p>Матч 6+1 (шесть полевых и вратарь), два тайма по 90 секунд. Ауты ногой, офсайда нет. Чем дольше держишь удар — тем сильнее бьёт игрок, но тем меньше точность. На телефоне появятся экранный джойстик и кнопки.</p>
+  <p>Матч 6+1 (шесть полевых и вратарь), два тайма по 90 секунд. Ауты ногой, офсайда нет. Чем дольше держишь удар — тем сильнее бьёт игрок, но тем меньше точность. Если наш вратарь поймал мяч, управление переходит к нему: отдай пас или выбей мяч ударом. На телефоне появятся экранный джойстик и кнопки.</p>
 `;
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -195,8 +195,8 @@ app.innerHTML = `
         <div class="hud-bottom">
           <div class="hints-panel" id="hints-panel">
             <div class="hint-row"><kbd>WASD</kbd> / <kbd>стрелки</kbd> — движение</div>
-            <div class="hint-row"><kbd>Space</kbd> — пас · <kbd>E</kbd> — пас вперёд</div>
-            <div class="hint-row"><kbd>J</kbd> — удар (держать — сила) · <kbd>K</kbd> — подкат</div>
+            <div class="hint-row"><kbd>Space</kbd> — пас · <kbd>F</kbd> — пас вперёд</div>
+            <div class="hint-row"><kbd>E</kbd> — удар (держать — сила) · <kbd>Q</kbd> — подкат</div>
             <div class="hint-row"><kbd>Shift</kbd> — рывок · <kbd>Tab</kbd> — смена · <kbd>T</kbd> — тактика</div>
           </div>
           <div class="bars">
@@ -675,14 +675,27 @@ function updateOverlays(s: SimState): void {
   if (s.phase === 'playing' && r && r.team === 0 && r.taker === s.active) {
     const touch = isTouchDevice();
     if (r.type === 'kickoff') {
-      hint = touch ? 'Разыграй мяч: ПАС или УДАР' : 'Разыграй мяч: Space — пас, зажми J — удар';
+      hint = touch ? 'Разыграй мяч: ПАС или УДАР' : 'Разыграй мяч: Space — пас, зажми E — удар';
     } else if (r.type === 'kickin') {
       hint = touch
         ? 'Аут ногой: подойди к мячу и нажми ПАС или УДАР'
-        : 'Аут ногой: подойди к мячу и нажми Space (пас) или зажми J (удар)';
+        : 'Аут ногой: подойди к мячу и нажми Space (пас) или зажми E (удар)';
     } else {
-      hint = touch ? 'Удар от ворот: нажми ПАС или УДАР' : 'Удар от ворот: Space — пас, зажми J — удар';
+      hint = touch ? 'Удар от ворот: нажми ПАС или УДАР' : 'Удар от ворот: Space — пас, зажми E — удар';
     }
+  }
+  const ballOwner = s.ball.owner !== null ? s.players[s.ball.owner] : null;
+  if (
+    s.phase === 'playing' &&
+    !r &&
+    ballOwner &&
+    ballOwner.team === 0 &&
+    ballOwner.role === 'GK' &&
+    ballOwner.id === s.active
+  ) {
+    hint = isTouchDevice()
+      ? 'Вратарь с мячом: ПАС — отдать, УДАР (держи) — выбить'
+      : 'Вратарь с мячом: Space — пас, зажми E — выбить';
   }
   restartHint.classList.toggle('hidden', !hint);
   if (hint) setText(restartHint, hint);

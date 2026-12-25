@@ -377,8 +377,70 @@ describe('sim v0.1: таймы и завершение', () => {
     expect(Math.hypot(s.ball.vx, s.ball.vy)).toBeGreaterThan(5);
   });
 
-  it('вратарь с мячом в руках защищён от отбора соперником', () => {
+  it('вратарь ИИ защищён от отбора, пока держит мяч, и сам вводит его в игру', () => {
     const s = startLive(41);
+    const gk = s.players[TEAM_SIZE]; // вратарь соперника (ИИ)
+    s.ball.x = gk.x - 0.7;
+    s.ball.y = gk.y;
+    s.ball.vx = 0;
+    s.ball.vy = 0;
+    s.ball.owner = gk.id;
+    s.ball.ownerTime = 0;
+    gk.gkHoldTimer = 1.2;
+    // два соперника вплотную к вратарю
+    const opp1 = s.players[5];
+    opp1.x = gk.x - 0.95;
+    opp1.y = gk.y;
+    opp1.vx = 0;
+    opp1.vy = 0;
+    const opp2 = s.players[4];
+    opp2.x = gk.x - 0.2;
+    opp2.y = gk.y + 0.9;
+    opp2.vx = 0;
+    opp2.vy = 0;
+    advance(s, 30);
+    expect(s.ball.owner).toBe(gk.id);
+    expect(gk.gkHoldTimer).toBeGreaterThan(0);
+    // через ~1 секунду вратарь ИИ вводит мяч в игру
+    advance(s, 70);
+    expect(s.ball.owner).not.toBe(gk.id);
+  });
+
+  it('наш вратарь ловит мяч и ждёт ввода игроком: сам не выбивает', () => {
+    let caught = false;
+    for (let seed = 1; seed <= 30 && !caught; seed++) {
+      const s = startLive(seed);
+      const gk = s.players[0];
+      gk.x = 1.0;
+      gk.y = PITCH_CY;
+      s.ball.x = 12;
+      s.ball.y = PITCH_CY;
+      s.ball.vx = -9;
+      s.ball.vy = 0;
+      s.ball.owner = null;
+      s.ball.lastTouchTeam = 1;
+      let guard = 0;
+      while (guard++ < 240 && s.phase === 'playing' && s.ball.owner !== gk.id) step(s);
+      if (s.ball.owner !== gk.id) continue;
+      caught = true;
+      expect(gk.gkHoldTimer).toBe(0);
+      expect(s.active).toBe(gk.id);
+      // вратарь сам не вводит мяч, даже если игрок ничего не нажимает
+      advance(s, 180);
+      expect(s.ball.owner).toBe(gk.id);
+      expect(s.active).toBe(gk.id);
+      // игрок нажимает пас — вратарь отдаёт передачу
+      const passesBefore = s.stats.passCount[0];
+      step(s, { ...emptyInput(), pass: true });
+      expect(s.ball.owner).toBeNull();
+      expect(s.stats.passCount[0]).toBe(passesBefore + 1);
+      expect(s.active).not.toBe(gk.id);
+    }
+    expect(caught).toBe(true);
+  });
+
+  it('наш вратарь выбивает мяч по удержанию удара', () => {
+    const s = startLive(44);
     const gk = s.players[0];
     s.ball.x = gk.x + 0.7;
     s.ball.y = gk.y;
@@ -386,24 +448,56 @@ describe('sim v0.1: таймы и завершение', () => {
     s.ball.vy = 0;
     s.ball.owner = gk.id;
     s.ball.ownerTime = 0;
-    gk.gkHoldTimer = 1.05;
-    // два соперника вплотную к вратарю
-    const opp1 = s.players[TEAM_SIZE + 6];
-    opp1.x = gk.x + 0.95;
-    opp1.y = gk.y;
-    opp1.vx = 0;
-    opp1.vy = 0;
-    const opp2 = s.players[TEAM_SIZE + 5];
-    opp2.x = gk.x + 0.2;
-    opp2.y = gk.y + 0.9;
-    opp2.vx = 0;
-    opp2.vy = 0;
-    advance(s, 30);
-    expect(s.ball.owner).toBe(gk.id);
-    expect(gk.gkHoldTimer).toBeGreaterThan(0);
-    // через ~1 секунду вратарь вводит мяч в игру
-    advance(s, 60);
-    expect(s.ball.owner).not.toBe(gk.id);
+    s.ball.lastTouchTeam = 0;
+    gk.gkHoldTimer = 0;
+    gk.dirX = 1;
+    gk.dirY = 0;
+    s.active = gk.id;
+    s.switchCooldown = 0.3;
+    s.charging = false;
+    s.charge = 0;
+    advance(s, 30, { ...emptyInput(), shoot: true });
+    expect(s.charging).toBe(true);
+    step(s, emptyInput());
+    expect(s.ball.owner).toBeNull();
+    expect(s.stats.shots[0]).toBe(1);
+    expect(Math.hypot(s.ball.vx, s.ball.vy)).toBeGreaterThan(10);
+    expect(s.active).not.toBe(gk.id);
+  });
+
+  it('партнёры в атаке расходятся по ширине и глубине, не толпятся у мяча', () => {
+    const s = startLive(51);
+    // изолируем атаку: соперников убираем к их воротам
+    for (let i = 7; i < s.players.length; i++) {
+      const opp = s.players[i];
+      opp.x = 54 + (i % 3) * 1.2;
+      opp.y = 6 + (i - 7) * 4.5;
+      opp.vx = 0;
+      opp.vy = 0;
+    }
+    const active = s.players[s.active];
+    active.x = PITCH_CX;
+    active.y = PITCH_CY;
+    s.ball.owner = active.id;
+    s.ball.ownerTime = 1;
+    s.ball.x = active.x + 0.8;
+    s.ball.y = active.y;
+    advance(s, 150);
+    const mates = s.players.filter((p) => p.team === 0 && p.role !== 'GK' && p.id !== s.active);
+    expect(mates).toHaveLength(5);
+    let minPair = Infinity;
+    for (let i = 0; i < mates.length; i++) {
+      for (let j = i + 1; j < mates.length; j++) {
+        minPair = Math.min(minPair, Math.hypot(mates[i].x - mates[j].x, mates[i].y - mates[j].y));
+      }
+      expect(Math.hypot(mates[i].x - s.ball.x, mates[i].y - s.ball.y)).toBeGreaterThan(3.5);
+    }
+    const ys = mates.map((m) => m.y);
+    const spreadY = Math.max(...ys) - Math.min(...ys);
+    expect(minPair).toBeGreaterThan(4);
+    expect(spreadY).toBeGreaterThan(12);
+    const ahead = mates.filter((m) => m.x > s.ball.x + 4).length;
+    expect(ahead).toBeGreaterThanOrEqual(1);
   });
 
   it('досрочное завершение матча из паузы', () => {

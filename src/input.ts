@@ -1,13 +1,13 @@
 /**
- * Ввод: клавиатура + экранный джойстик/кнопки для тача.
+ * Ввод: клавиатура (одна рука на WASD) + экранный джойстик/кнопки для тача.
  * Клавиши:
  *  Движение — WASD / стрелки
  *  Рывок — Shift
  *  Пас — Space / X
- *  Пас вперёд (на ход) — E
- *  Удар (заряд при удержании) — J / Z
- *  Подкат / отбор — K / C
- *  Смена игрока — Tab / Q
+ *  Пас вперёд (на ход) — F
+ *  Удар (заряд при удержании) — E (альтернатива: J / Z)
+ *  Подкат / отбор — Q (альтернатива: K / C)
+ *  Смена игрока — Tab / R
  *  Тактика — T
  *  Пауза — Esc / P
  */
@@ -104,6 +104,8 @@ export class InputController {
       code === 'KeyD' ||
       code === 'KeyX' ||
       code === 'KeyE' ||
+      code === 'KeyF' ||
+      code === 'KeyR' ||
       code === 'KeyJ' ||
       code === 'KeyZ' ||
       code === 'KeyK' ||
@@ -132,15 +134,16 @@ export class InputController {
       case 'KeyX':
         this.edges.pass = true;
         break;
-      case 'KeyE':
+      case 'KeyF':
         this.edges.through = true;
         break;
+      case 'KeyQ':
       case 'KeyK':
       case 'KeyC':
         this.edges.slide = true;
         break;
       case 'Tab':
-      case 'KeyQ':
+      case 'KeyR':
         this.edges.switch = true;
         break;
       case 'KeyT':
@@ -197,7 +200,7 @@ export class InputController {
       y = Math.max(-1, Math.min(1, ty));
     }
 
-    const shoot = this.down('KeyJ', 'KeyZ') || this.touchShoot;
+    const shoot = this.down('KeyE', 'KeyJ', 'KeyZ') || this.touchShoot;
     const sample: InputSample = {
       moveX: x,
       moveY: y,
