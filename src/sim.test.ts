@@ -1,0 +1,471 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BALL_RADIUS,
+  FIELD_H,
+  FIELD_W,
+  FIXED_DT,
+  GOAL_CELEBRATION,
+  GOAL_HALF,
+  HALF_DURATION,
+  HALFTIME_BREAK,
+  KICKOFF_TIME,
+  PITCH_CX,
+  PITCH_CY,
+  TEAM_SIZE,
+  abandonMatch,
+  createMatch,
+  emptyInput,
+  kickoffTakerIndex,
+  step,
+  type InputFrame,
+  type SimState,
+} from './sim';
+
+function advance(s: SimState, ticks: number, input: InputFrame = emptyInput()): void {
+  for (let i = 0; i < ticks; i++) step(s, input);
+}
+
+function seconds(s: SimState, sec: number, input: InputFrame = emptyInput()): void {
+  advance(s, Math.round(sec / FIXED_DT), input);
+}
+
+/** Пропустить стартовый отсчёт кикоффа и выйти на живую игру. */
+function skipKickoff(s: SimState): void {
+  let guard = 0;
+  while ((s.phase === 'kickoff' || s.restart !== null) && guard < 2000) {
+    if (s.restart && s.restart.team === 0) {
+      // отдаём пас, чтобы мяч стал живым
+      step(s, { ...emptyInput(), pass: true });
+    } else {
+      step(s, emptyInput());
+    }
+    guard++;
+  }
+}
+
+function startLive(seed = 7): SimState {
+  const s = createMatch({ seed });
+  seconds(s, KICKOFF_TIME + 0.05);
+  // снимаем рестарт кикоффа и делаем мяч свободным в центре
+  s.restart = null;
+  s.ball.x = PITCH_CX;
+  s.ball.y = PITCH_CY;
+  s.ball.vx = 0;
+  s.ball.vy = 0;
+  s.ball.owner = null;
+  s.ball.lastTouchTeam = null;
+  return s;
+}
+
+describe('sim v0.1: матч и состав', () => {
+  it('создаёт 6+1 у каждой команды и стадионное состояние', () => {
+    const s = createMatch();
+    expect(s.players).toHaveLength(TEAM_SIZE * 2);
+    for (const team of [0, 1] as const) {
+      const players = s.players.filter((p) => p.team === team);
+      expect(players).toHaveLength(7);
+      expect(players.filter((p) => p.role === 'GK')).toHaveLength(1);
+      expect(players.filter((p) => p.role === 'FWD')).toHaveLength(2);
+    }
+    expect(s.phase).toBe('kickoff');
+    expect(s.ball.x).toBeCloseTo(PITCH_CX);
+    expect(s.ball.y).toBeCloseTo(PITCH_CY);
+    expect(s.score).toEqual([0, 0]);
+  });
+
+  it('отсчёт кикоффа 3 секунды и переход к розыгрышу', () => {
+    const s = createMatch();
+    advance(s, Math.round(KICKOFF_TIME / FIXED_DT) - 2);
+    expect(s.phase).toBe('kickoff');
+    advance(s, 3);
+    expect(s.phase).toBe('playing');
+    expect(s.restart?.type).toBe('kickoff');
+    expect(s.restart?.team).toBe(0);
+    expect(s.restart?.taker).toBe(kickoffTakerIndex(0));
+  });
+
+  it('одинаковый seed и ввод дают одинаковое состояние (детерминизм)', () => {
+    const a = createMatch({ seed: 42 });
+    const b = createMatch({ seed: 42 });
+    const bot = (i: number): InputFrame => ({
+      ...emptyInput(),
+      moveX: 1,
+      moveY: Math.sin(i / 20),
+      shoot: i % 120 > 80,
+      pass: i === 200 || i === 900,
+      slide: i === 1200,
+    });
+    for (let i = 0; i < 1500; i++) {
+      step(a, bot(i));
+      step(b, bot(i));
+    }
+    expect(a.score).toEqual(b.score);
+    expect(a.phase).toBe(b.phase);
+    expect(a.ball.x).toBeCloseTo(b.ball.x, 8);
+    expect(a.ball.y).toBeCloseTo(b.ball.y, 8);
+    for (let i = 0; i < a.players.length; i++) {
+      expect(a.players[i].x).toBeCloseTo(b.players[i].x, 8);
+      expect(a.players[i].y).toBeCloseTo(b.players[i].y, 8);
+    }
+  });
+});
+
+describe('sim v0.1: пас, удар с зарядом, подкат', () => {
+  it('человек отдаёт пас с кикоффа и управление переходит на партнёра', () => {
+    const s = createMatch({ seed: 1 });
+    seconds(s, KICKOFF_TIME + 0.05);
+    expect(s.restart?.type).toBe('kickoff');
+    const kicker = s.active;
+    step(s, { ...emptyInput(), pass: true });
+    expect(s.restart).toBeNull();
+    expect(s.ball.owner).toBeNull();
+    expect(Math.hypot(s.ball.vx, s.ball.vy)).toBeGreaterThan(6);
+    expect(s.stats.passCount[0]).toBe(1);
+    expect(s.passTarget).not.toBeNull();
+    expect(s.active).not.toBe(kicker);
+    expect(s.active).toBe(s.passTarget);
+    expect(s.events.some((e) => e.type === 'pass' && e.team === 0)).toBe(true);
+  });
+
+  it('удар заряжается при удержании и летит сильнее с большим зарядом', () => {
+    const s1 = startLive(3);
+    // ставим активного игрока у мяча
+    const p = s1.players[s1.active];
+    p.x = PITCH_CX - 1;
+    p.y = PITCH_CY;
+    p.dirX = 1;
+    p.dirY = 0;
+
+    // короткий заряд: 6 тиков; подальше от соперников, чтобы не отобрали мяч
+    p.x = 7;
+    p.y = PITCH_CY;
+    s1.ball.x = 8;
+    s1.ball.y = PITCH_CY;
+    advance(s1, 6, { ...emptyInput(), shoot: true });
+    expect(s1.charging).toBe(true);
+    expect(s1.charge).toBeGreaterThan(0.05);
+    const midCharge = s1.charge;
+    step(s1, emptyInput()); // отпустили
+    expect(s1.charging).toBe(false);
+    const speedWeak = Math.hypot(s1.ball.vx, s1.ball.vy);
+    expect(s1.stats.shots[0]).toBe(1);
+    expect(s1.events.some((e) => e.type === 'shot')).toBe(true);
+
+    const s2 = startLive(3);
+    const p2 = s2.players[s2.active];
+    p2.x = 7;
+    p2.y = PITCH_CY;
+    p2.dirX = 1;
+    p2.dirY = 0;
+    s2.ball.x = 8;
+    s2.ball.y = PITCH_CY;
+    advance(s2, Math.round(0.85 / FIXED_DT), { ...emptyInput(), shoot: true });
+    expect(s2.charge).toBeGreaterThan(0.95);
+    step(s2, emptyInput());
+    const speedStrong = Math.hypot(s2.ball.vx, s2.ball.vy);
+    expect(speedStrong).toBeGreaterThan(speedWeak + 3);
+    expect(midCharge).toBeLessThan(0.4);
+  });
+
+  it('подкат тратит выносливость, даёт инерцию и восстановление', () => {
+    const s = startLive(5);
+    const p = s.players[s.active];
+    p.x = 20;
+    p.y = 20;
+    p.dirX = 1;
+    p.dirY = 0;
+    const before = { x: p.x, y: p.y, stamina: p.stamina };
+    step(s, { ...emptyInput(), slide: true });
+    expect(p.slideTimer).toBeGreaterThan(0);
+    expect(p.stamina).toBeLessThan(before.stamina);
+    seconds(s, 0.25);
+    expect(p.x).toBeGreaterThan(before.x + 1);
+    seconds(s, 0.3);
+    expect(p.slideTimer).toBe(0);
+    expect(p.recoverTimer).toBeGreaterThan(0);
+    // во время восстановления игрок не может мгновенно бежать
+    step(s, { ...emptyInput(), moveX: -1, moveY: 0, sprint: true });
+    expect(p.slideCooldown).toBeGreaterThan(0);
+  });
+
+  it('рывок тратит выносливость и снижает скорость при усталости', () => {
+    const s = startLive(9);
+    const p = s.players[s.active];
+    p.x = 10;
+    p.y = 20;
+    const inp: InputFrame = { ...emptyInput(), moveX: 1, moveY: 0, sprint: true };
+    seconds(s, 1.2, inp);
+    expect(p.stamina).toBeLessThan(90);
+    expect(p.x).toBeGreaterThan(13);
+    p.stamina = 0;
+    p.x = 10;
+    p.y = 20;
+    p.vx = 0;
+    p.vy = 0;
+    seconds(s, 1.5, { ...emptyInput(), moveX: 1, moveY: 0 });
+    const tiredSpeed = Math.hypot(p.vx, p.vy);
+    p.stamina = 100;
+    p.x = 10;
+    p.y = 20;
+    p.vx = 0;
+    p.vy = 0;
+    seconds(s, 1.5, { ...emptyInput(), moveX: 1, moveY: 0 });
+    const freshSpeed = Math.hypot(p.vx, p.vy);
+    expect(tiredSpeed).toBeLessThan(freshSpeed);
+  });
+});
+
+describe('sim v0.1: правила и физика мяча', () => {
+  it('мяч за боковой линией — аут ногой сопернику, с ограничением дистанции', () => {
+    const s = startLive(11);
+    s.ball.x = 30;
+    s.ball.y = 0.4;
+    s.ball.vx = 0;
+    s.ball.vy = -8;
+    s.ball.lastTouchTeam = 0;
+    const nearOpp = s.players[7 + 1];
+    nearOpp.x = 30;
+    nearOpp.y = 2.0;
+    const otherOpp = s.players[7 + 2];
+    otherOpp.x = 33;
+    otherOpp.y = 1.2;
+    let guard = 0;
+    while (!s.restart && guard++ < 120) step(s);
+    expect(s.restart?.type).toBe('kickin');
+    expect(s.restart?.team).toBe(1);
+    expect(s.restart?.y).toBeLessThan(0.5);
+    seconds(s, 0.5);
+    const d = Math.hypot(otherOpp.x - s.ball.x, otherOpp.y - s.ball.y);
+    expect(d).toBeGreaterThanOrEqual(2.35);
+    expect(Math.hypot(s.ball.vx, s.ball.vy)).toBe(0);
+  });
+
+  it('гол засчитывается, мяч возвращается к центру, гол забившей команде не засчитывается', () => {
+    const s = startLive(13);
+    s.ball.x = FIELD_W - 0.1;
+    s.ball.y = PITCH_CY + 2.7;
+    s.ball.vx = 10;
+    s.ball.vy = 0;
+    s.ball.lastTouchTeam = 0;
+    s.ball.lastTouchPlayer = s.active;
+    let guard = 0;
+    while (s.phase !== 'goal' && guard++ < 120) step(s);
+    expect(s.phase).toBe('goal');
+    expect(s.score).toEqual([1, 0]);
+    expect(s.lastGoal?.team).toBe(0);
+    expect(s.events.some((e) => e.type === 'goal')).toBe(true);
+    seconds(s, GOAL_CELEBRATION + 0.1);
+    expect(s.phase).toBe('kickoff');
+    expect(s.kickoffTeam).toBe(1);
+    expect(s.ball.x).toBeCloseTo(PITCH_CX);
+    expect(s.ball.y).toBeCloseTo(PITCH_CY);
+    // гол в свои ворота
+    const s2 = startLive(14);
+    s2.ball.x = 0.1;
+    s2.ball.y = PITCH_CY + 2.7;
+    s2.ball.vx = -10;
+    s2.ball.vy = 0;
+    s2.ball.lastTouchTeam = 0;
+    s2.ball.lastTouchPlayer = s2.active;
+    guard = 0;
+    while (s2.phase !== 'goal' && guard++ < 120) step(s2);
+    expect(s2.phase).toBe('goal');
+    expect(s2.score).toEqual([0, 1]);
+    expect(s2.lastGoal?.ownGoal).toBe(true);
+  });
+
+  it('удар в штангу отскакивает (restitution)', () => {
+    const s = startLive(17);
+    s.ball.x = FIELD_W - 0.8;
+    s.ball.y = PITCH_CY - GOAL_HALF;
+    s.ball.vx = 9;
+    s.ball.vy = 0;
+    s.ball.lastTouchTeam = 0;
+    let guard = 0;
+    while (!s.events.some((e) => e.type === 'post') && guard++ < 60) step(s);
+    expect(s.events.some((e) => e.type === 'post')).toBe(true);
+    expect(s.ball.vx).toBeLessThan(0);
+    expect(s.phase).toBe('playing');
+  });
+
+  it('вратарь ловит/парирует медленный удар по центру и не является стеной для дальних углов', () => {
+    // медленные мячи прямо в створ: вратарь должен ловить/парировать
+    let savedSeeds = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const t = startLive(seed);
+      t.ball.x = 12;
+      t.ball.y = PITCH_CY;
+      t.ball.vx = -9;
+      t.ball.vy = 0;
+      t.ball.lastTouchTeam = 1;
+      advance(t, 90);
+      if (t.stats.saves[0] >= 1) savedSeeds++;
+    }
+    expect(savedSeeds).toBeGreaterThanOrEqual(9);
+
+    // быстрые удары в угол из-под штрафной: часть должна забиваться, часть — отражаться
+    let goals = 0;
+    for (let seed = 1; seed <= 24; seed++) {
+      const t = startLive(seed);
+      t.players[7].x = FIELD_W - 1.0;
+      t.players[7].y = PITCH_CY;
+      t.ball.x = FIELD_W - 9;
+      t.ball.y = PITCH_CY - 2.7;
+      t.ball.vx = 22;
+      t.ball.vy = 0;
+      t.ball.lastTouchTeam = 0;
+      let g = 0;
+      while (t.phase !== 'goal' && g++ < 70) step(t);
+      if (t.phase === 'goal') goals++;
+    }
+    expect(goals).toBeGreaterThan(0);
+    expect(goals).toBeLessThan(24);
+  });
+
+  it('мяч за лицевой линией мимо ворот — удар от ворот вратарю защищающейся команды', () => {
+    const s = startLive(23);
+    s.ball.x = FIELD_W - 0.5;
+    s.ball.y = 5;
+    s.ball.vx = 12;
+    s.ball.vy = 0;
+    s.ball.lastTouchTeam = 0;
+    let guard = 0;
+    while (!s.restart && guard++ < 60) step(s);
+    expect(s.restart?.type).toBe('goalkick');
+    expect(s.restart?.team).toBe(1);
+    expect(s.restart?.taker).toBe(7);
+  });
+});
+
+describe('sim v0.1: таймы и завершение', () => {
+  it('2 тайма по halfDuration, перерыв и финальный свисток', () => {
+    const s = createMatch({ seed: 31, halfDuration: 1 });
+    seconds(s, KICKOFF_TIME + 0.05);
+    expect(s.phase).toBe('playing');
+    // стартуем игру пасом
+    step(s, { ...emptyInput(), pass: true });
+    seconds(s, 1.1);
+    expect(s.phase).toBe('halftime');
+    expect(s.events.some((e) => e.type === 'half_end' && e.half === 1)).toBe(true);
+    seconds(s, HALFTIME_BREAK + 0.1);
+    expect(s.half).toBe(2);
+    expect(s.phase).toBe('kickoff');
+    expect(s.kickoffTeam).toBe(1);
+    seconds(s, KICKOFF_TIME + 0.05);
+    expect(s.phase).toBe('playing');
+    // кикофф 2-го тайма разыгрывает ИИ
+    seconds(s, 0.6);
+    expect(s.phase).toBe('playing');
+    expect(s.events.some((e) => e.type === 'kickoff' && e.team === 1)).toBe(true);
+    seconds(s, 1.5);
+    expect(s.phase).toBe('ended');
+    expect(s.events.some((e) => e.type === 'match_end')).toBe(true);
+  });
+
+  it('если игрок не разыгрывает кикофф, через пару секунд мяч разыгрывает партнёр (защита от зависания)', () => {
+    const s = createMatch({ seed: 5 });
+    seconds(s, KICKOFF_TIME + 0.05);
+    expect(s.restart?.type).toBe('kickoff');
+    expect(s.restart?.team).toBe(0);
+    const timeAtStart = s.halfTimeLeft;
+    seconds(s, 1.0);
+    expect(s.restart?.type).toBe('kickoff');
+    expect(s.halfTimeLeft).toBe(timeAtStart);
+    seconds(s, 2.2);
+    expect(s.restart).toBeNull();
+    expect(s.stats.passCount[0]).toBe(1);
+    expect(Math.hypot(s.ball.vx, s.ball.vy)).toBeGreaterThan(5);
+  });
+
+  it('вратарь с мячом в руках защищён от отбора соперником', () => {
+    const s = startLive(41);
+    const gk = s.players[0];
+    s.ball.x = gk.x + 0.7;
+    s.ball.y = gk.y;
+    s.ball.vx = 0;
+    s.ball.vy = 0;
+    s.ball.owner = gk.id;
+    s.ball.ownerTime = 0;
+    gk.gkHoldTimer = 1.05;
+    // два соперника вплотную к вратарю
+    const opp1 = s.players[TEAM_SIZE + 6];
+    opp1.x = gk.x + 0.95;
+    opp1.y = gk.y;
+    opp1.vx = 0;
+    opp1.vy = 0;
+    const opp2 = s.players[TEAM_SIZE + 5];
+    opp2.x = gk.x + 0.2;
+    opp2.y = gk.y + 0.9;
+    opp2.vx = 0;
+    opp2.vy = 0;
+    advance(s, 30);
+    expect(s.ball.owner).toBe(gk.id);
+    expect(gk.gkHoldTimer).toBeGreaterThan(0);
+    // через ~1 секунду вратарь вводит мяч в игру
+    advance(s, 60);
+    expect(s.ball.owner).not.toBe(gk.id);
+  });
+
+  it('досрочное завершение матча из паузы', () => {
+    const s = createMatch();
+    seconds(s, KICKOFF_TIME + 0.05);
+    abandonMatch(s);
+    expect(s.phase).toBe('ended');
+    expect(s.events.some((e) => e.type === 'match_end')).toBe(true);
+  });
+
+  it('полный матч с ботом-игроком завершается без NaN и ошибок', () => {
+    const s = createMatch({ seed: 99 });
+    let tick = 0;
+    while (s.phase !== 'ended' && tick < 20000) {
+      const active = s.players[s.active];
+      const input: InputFrame = { ...emptyInput() };
+      const restartForHuman =
+        s.restart !== null && s.restart.team === 0 && s.restart.taker === s.active;
+      if (restartForHuman && s.restart) {
+        const dx = s.ball.x - active.x;
+        const dy = s.ball.y - active.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 1.1) {
+          input.moveX = dx / d;
+          input.moveY = dy / d;
+          input.sprint = d > 2.5;
+        } else {
+          input.pass = true;
+        }
+      } else {
+        input.moveX = 1;
+        input.moveY = Math.max(-1, Math.min(1, (PITCH_CY - active.y) * 0.2));
+        input.sprint = tick % 180 < 80;
+        input.pass = tick % 53 === 0;
+        input.through = tick % 211 === 0;
+        input.shoot = active.x > FIELD_W - 20 && tick % 140 < 45;
+        input.slide = tick % 317 === 0;
+        input.switch = tick % 401 === 0;
+        input.tactic = tick === 700;
+      }
+      step(s, input);
+      tick++;
+    }
+    expect(s.phase).toBe('ended');
+    expect(tick).toBeLessThan(20000);
+    for (const p of s.players) {
+      expect(Number.isFinite(p.x)).toBe(true);
+      expect(Number.isFinite(p.y)).toBe(true);
+      expect(p.x).toBeGreaterThan(0);
+      expect(p.y).toBeGreaterThan(0);
+    }
+    expect(Number.isFinite(s.ball.x)).toBe(true);
+    expect(s.elapsed).toBeGreaterThan(2 * HALF_DURATION - 2);
+    expect(s.ball.y).toBeLessThan(FIELD_H + 3);
+    expect(s.ball.x).toBeLessThan(FIELD_W + 3);
+    expect(BALL_RADIUS).toBeLessThan(GOAL_HALF);
+  });
+
+  it('skipKickoff helper выводит на живую игру', () => {
+    const s = createMatch({ seed: 3 });
+    skipKickoff(s);
+    expect(s.restart).toBeNull();
+    expect(s.phase).toBe('playing');
+  });
+});

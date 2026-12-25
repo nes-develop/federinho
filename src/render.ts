@@ -1,0 +1,730 @@
+import {
+  BALL_RADIUS,
+  FIELD_H,
+  FIELD_W,
+  GOAL_DEPTH,
+  GOAL_HALF,
+  PITCH_CX,
+  PITCH_CY,
+  PLAYER_RADIUS,
+  POST_RADIUS,
+  type Player,
+  type SimState,
+} from './sim';
+import type { StadiumTheme } from './stadiums';
+
+export interface RenderSnapshot {
+  players: { x: number; y: number; dirX: number; dirY: number }[];
+  ball: { x: number; y: number; rot: number };
+}
+
+const STATIC_WORLD = { x: -10, y: -16, w: 80, h: 72 };
+const STATIC_PX_PER_M = 24;
+
+interface CrowdDot {
+  x: number;
+  y: number;
+  r: number;
+  color: string;
+}
+
+function clamp(v: number, a: number, b: number): number {
+  return v < a ? a : v > b ? b : v;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  let h = hex.replace('#', '');
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  const n = parseInt(h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mixColor(hex: string, targetHex: string, t: number): string {
+  const a = hexToRgb(hex);
+  const b = hexToRgb(targetHex);
+  const r = Math.round(a[0] + (b[0] - a[0]) * t);
+  const g = Math.round(a[1] + (b[1] - a[1]) * t);
+  const bl = Math.round(a[2] + (b[2] - a[2]) * t);
+  return `rgb(${r}, ${g}, ${bl})`;
+}
+
+function makeRng(seed: number): () => number {
+  let s = seed | 0 || 1;
+  return () => {
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return ((s >>> 0) % 1000003) / 1000003;
+  };
+}
+
+export class Renderer {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly theme: StadiumTheme;
+  private cw = 0;
+  private ch = 0;
+  private dpr = 1;
+  private staticLayer: HTMLCanvasElement | null = null;
+  private crowd: CrowdDot[] = [];
+  private camX = PITCH_CX;
+  private camY = PITCH_CY;
+  private lastNow = 0;
+  private time = 0;
+  private trail: { x: number; y: number }[] = [];
+
+  constructor(canvas: HTMLCanvasElement, theme: StadiumTheme) {
+    this.canvas = canvas;
+    this.theme = theme;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D недоступен');
+    this.ctx = ctx;
+    this.generateCrowd();
+    this.resize();
+  }
+
+  setTheme(theme: StadiumTheme): void {
+    // Тема пока одна (ВЭБ Арена, v0.1), но метод пригодится для v0.3.
+    void theme;
+  }
+
+  resize(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const cw = Math.max(1, Math.round(rect.width || window.innerWidth));
+    const ch = Math.max(1, Math.round(rect.height || window.innerHeight));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (cw === this.cw && ch === this.ch && dpr === this.dpr && this.staticLayer) return;
+    this.cw = cw;
+    this.ch = ch;
+    this.dpr = dpr;
+    this.canvas.width = Math.round(cw * dpr);
+    this.canvas.height = Math.round(ch * dpr);
+    this.buildStaticLayer();
+  }
+
+  snapshot(s: SimState): RenderSnapshot {
+    return {
+      players: s.players.map((p) => ({ x: p.x, y: p.y, dirX: p.dirX, dirY: p.dirY })),
+      ball: { x: s.ball.x, y: s.ball.y, rot: s.ball.rot },
+    };
+  }
+
+  private generateCrowd(): void {
+    const rnd = makeRng(20241225);
+    const colors = this.theme.colors.crowd;
+    this.crowd = [];
+    const count = 520;
+    for (let i = 0; i < count; i++) {
+      const side = Math.floor(rnd() * 4);
+      let x: number;
+      let y: number;
+      if (side === 0) {
+        x = -5.5 + rnd() * (FIELD_W + 11);
+        y = -4.9 + rnd() * 3.8;
+      } else if (side === 1) {
+        x = -5.5 + rnd() * (FIELD_W + 11);
+        y = FIELD_H + 1.1 + rnd() * 3.8;
+      } else if (side === 2) {
+        x = -5.5 + rnd() * 3.8;
+        y = -1.1 + rnd() * (FIELD_H + 2.2);
+      } else {
+        x = FIELD_W + 1.7 + rnd() * 3.8;
+        y = -1.1 + rnd() * (FIELD_H + 2.2);
+      }
+      const color = colors[Math.floor(rnd() * colors.length)];
+      this.crowd.push({ x, y, r: 0.1 + rnd() * 0.09, color });
+    }
+  }
+
+  private roundRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+  ): void {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  private buildStaticLayer(): void {
+    const off = document.createElement('canvas');
+    off.width = Math.round(STATIC_WORLD.w * STATIC_PX_PER_M);
+    off.height = Math.round(STATIC_WORLD.h * STATIC_PX_PER_M);
+    const ctx = off.getContext('2d');
+    if (!ctx) return;
+    const c = this.theme.colors;
+
+    ctx.setTransform(STATIC_PX_PER_M, 0, 0, STATIC_PX_PER_M, 0, 0);
+    ctx.translate(-STATIC_WORLD.x, -STATIC_WORLD.y);
+
+    // Фон за стадионом
+    const bg = ctx.createLinearGradient(0, STATIC_WORLD.y, 0, STATIC_WORLD.y + STATIC_WORLD.h);
+    bg.addColorStop(0, c.background);
+    bg.addColorStop(0.5, c.backgroundGlow);
+    bg.addColorStop(1, c.background);
+    ctx.fillStyle = bg;
+    ctx.fillRect(
+      STATIC_WORLD.x,
+      STATIC_WORLD.y,
+      STATIC_WORLD.w,
+      STATIC_WORLD.h,
+    );
+
+    // Трибуны: внешний контур
+    const sx = -5.8;
+    const sy = -5.2;
+    const sw = FIELD_W + 11.6;
+    const sh = FIELD_H + 10.4;
+    this.roundRect(ctx, sx, sy, sw, sh, 2.4);
+    const standGrad = ctx.createLinearGradient(0, sy, 0, sy + sh);
+    standGrad.addColorStop(0, c.standsDark);
+    standGrad.addColorStop(0.5, c.stands);
+    standGrad.addColorStop(1, c.standsDark);
+    ctx.fillStyle = standGrad;
+    ctx.fill();
+
+    // Ярусы трибун
+    ctx.save();
+    this.roundRect(ctx, sx, sy, sw, sh, 2.4);
+    ctx.clip();
+    for (let i = 0; i < 6; i++) {
+      const inset = 0.35 + i * 0.85;
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = 0.34;
+      this.roundRect(ctx, sx + inset, sy + inset, sw - inset * 2, sh - inset * 2, 2);
+      ctx.stroke();
+    }
+    // Цветовые сектора (красно-синие, как на ВЭБ Арене)
+    ctx.fillStyle = 'rgba(200,30,47,0.34)';
+    ctx.fillRect(-6, -5.3, 17, 2.2);
+    ctx.fillRect(FIELD_W - 11, FIELD_H + 3.0, 17, 2.2);
+    ctx.fillRect(-6, FIELD_H + 3.0, 11, 2.2);
+    ctx.fillRect(FIELD_W, -5.3, 11, 2.2);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fillRect(14, -5.3, 5, 2.2);
+    ctx.fillRect(FIELD_W - 19, FIELD_H + 3.0, 5, 2.2);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    for (let i = 0; i < 8; i++) {
+      ctx.fillRect(i * 8.5 - 2, -6.4, 4.2, 0.6);
+      ctx.fillRect(i * 8.5 + 4, FIELD_H + 5.6, 4.2, 0.6);
+    }
+    // Зрители
+    for (const dot of this.crowd) {
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = dot.color;
+      ctx.beginPath();
+      ctx.arc(dot.x, dot.y, dot.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    // Надпись на центральной трибуне
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.82)';
+    ctx.font = '800 1.55px "Arial Black", Impact, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('FEDERINHO', PITCH_CX, -3.55);
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.font = '600 0.62px system-ui, sans-serif';
+    ctx.fillText(`${this.theme.title.toUpperCase()} · ${this.theme.city.toUpperCase()}`, PITCH_CX, 3.15);
+    ctx.restore();
+
+    // Рекламные бортики
+    ctx.fillStyle = c.board;
+    ctx.fillRect(-1.45, -1.45, FIELD_W + 2.9, 0.6);
+    ctx.fillRect(-1.45, FIELD_H + 0.85, FIELD_W + 2.9, 0.6);
+    ctx.fillRect(-1.45, -0.85, 0.6, FIELD_H + 1.7);
+    ctx.fillRect(FIELD_W + 0.85, -0.85, 0.6, FIELD_H + 1.7);
+    ctx.fillStyle = c.boardText;
+    ctx.font = '700 0.42px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < 8; i++) {
+      const x = 3.5 + i * 7.6;
+      ctx.globalAlpha = 0.65;
+      ctx.fillText('FEDERINHO', x, -1.15);
+      ctx.fillText('FEDERINHO', x, FIELD_H + 1.15);
+    }
+    ctx.globalAlpha = 1;
+
+    // Газон: полосы + текстура
+    const stripes = 8;
+    const stripeW = FIELD_W / stripes;
+    for (let i = 0; i < stripes; i++) {
+      ctx.fillStyle = i % 2 === 0 ? c.pitchA : c.pitchB;
+      ctx.fillRect(i * stripeW, 0, stripeW + 0.01, FIELD_H);
+    }
+    // текстура газона
+    const turf = document.createElement('canvas');
+    turf.width = 96;
+    turf.height = 96;
+    const tctx = turf.getContext('2d');
+    if (tctx) {
+      const rnd = makeRng(77);
+      for (let i = 0; i < 900; i++) {
+        const x = rnd() * 96;
+        const y = rnd() * 96;
+        const light = rnd() > 0.5;
+        tctx.fillStyle = light ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.055)';
+        tctx.fillRect(x, y, 1.4, 1.4);
+      }
+      const pat = ctx.createPattern(turf, 'repeat');
+      if (pat) {
+        ctx.save();
+        ctx.fillStyle = pat;
+        ctx.fillRect(0, 0, FIELD_W, FIELD_H);
+        ctx.restore();
+      }
+    }
+    // вытоптанные зоны у ворот
+    for (const gx of [1.6, FIELD_W - 1.6]) {
+      const grad = ctx.createRadialGradient(gx, PITCH_CY, 0.3, gx, PITCH_CY, 3.8);
+      grad.addColorStop(0, 'rgba(255,255,255,0.13)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(gx, PITCH_CY, 3.8, 4.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Разметка
+    ctx.strokeStyle = c.line;
+    ctx.fillStyle = c.line;
+    ctx.lineWidth = 0.13;
+    ctx.lineJoin = 'round';
+    ctx.strokeRect(0, 0, FIELD_W, FIELD_H);
+    ctx.beginPath();
+    ctx.moveTo(PITCH_CX, 0);
+    ctx.lineTo(PITCH_CX, FIELD_H);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(PITCH_CX, PITCH_CY, 5.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(PITCH_CX, PITCH_CY, 0.16, 0, Math.PI * 2);
+    ctx.fill();
+
+    // штрафные и вратарские
+    const penDepth = 11;
+    const penHalf = 11.5;
+    const gaDepth = 4.2;
+    const gaHalf = 6.2;
+    ctx.strokeRect(0, PITCH_CY - penHalf, penDepth, penHalf * 2);
+    ctx.strokeRect(FIELD_W - penDepth, PITCH_CY - penHalf, penDepth, penHalf * 2);
+    ctx.strokeRect(0, PITCH_CY - gaHalf, gaDepth, gaHalf * 2);
+    ctx.strokeRect(FIELD_W - gaDepth, PITCH_CY - gaHalf, gaDepth, gaHalf * 2);
+    // 11-метровые (условные) и дуги
+    for (const side of [0, 1]) {
+      const spotX = side === 0 ? 8 : FIELD_W - 8;
+      ctx.beginPath();
+      ctx.arc(spotX, PITCH_CY, 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      if (side === 0) {
+        ctx.arc(spotX, PITCH_CY, 6.2, -Math.acos((penDepth - 8) / 6.2), Math.acos((penDepth - 8) / 6.2));
+      } else {
+        const a = Math.acos((penDepth - 8) / 6.2);
+        ctx.arc(spotX, PITCH_CY, 6.2, Math.PI - a, Math.PI + a);
+      }
+      ctx.stroke();
+    }
+    // угловые дуги
+    const corners: [number, number, number][] = [
+      [0, 0, 0],
+      [FIELD_W, 0, Math.PI / 2],
+      [FIELD_W, FIELD_H, Math.PI],
+      [0, FIELD_H, -Math.PI / 2],
+    ];
+    for (const [cx, cy, start] of corners) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 0.95, start, start + Math.PI / 2);
+      ctx.stroke();
+    }
+
+    // Ворота: сетка + каркас
+    for (const side of [0, 1]) {
+      const x0 = side === 0 ? -GOAL_DEPTH : FIELD_W;
+      const x1 = side === 0 ? 0 : FIELD_W + GOAL_DEPTH;
+      const y0 = PITCH_CY - GOAL_HALF;
+      const y1 = PITCH_CY + GOAL_HALF;
+      ctx.fillStyle = 'rgba(235,245,255,0.12)';
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.strokeStyle = 'rgba(240,248,255,0.34)';
+      ctx.lineWidth = 0.045;
+      for (let gx = x0 + 0.3; gx < x1; gx += 0.4) {
+        ctx.beginPath();
+        ctx.moveTo(gx, y0);
+        ctx.lineTo(gx, y1);
+        ctx.stroke();
+      }
+      for (let gy = y0 + 0.3; gy < y1; gy += 0.4) {
+        ctx.beginPath();
+        ctx.moveTo(x0, gy);
+        ctx.lineTo(x1, gy);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = c.line;
+      ctx.lineWidth = 0.1;
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      // штанги
+      ctx.fillStyle = c.line;
+      for (const py of [PITCH_CY - GOAL_HALF, PITCH_CY + GOAL_HALF]) {
+        ctx.beginPath();
+        ctx.arc(side === 0 ? 0 : FIELD_W, py, POST_RADIUS + 0.04, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    this.staticLayer = off;
+  }
+
+  private playerKit(p: Player): { fill: string; stroke: string; number: string } {
+    const c = this.theme.colors;
+    if (p.role === 'GK') {
+      return p.team === 0
+        ? { fill: c.homeGK, stroke: c.homeGKStroke, number: '#2b2308' }
+        : { fill: c.awayGK, stroke: c.awayGKStroke, number: '#ffffff' };
+    }
+    return p.team === 0
+      ? { fill: c.homeKit, stroke: c.homeKitStroke, number: c.homeNumber }
+      : { fill: c.awayKit, stroke: c.awayKitStroke, number: c.awayNumber };
+  }
+
+  private drawBall(ctx: CanvasRenderingContext2D, x: number, y: number, rot: number): void {
+    const c = this.theme.colors;
+    ctx.save();
+    ctx.translate(x, y);
+    const grad = ctx.createRadialGradient(
+      -BALL_RADIUS * 0.35,
+      -BALL_RADIUS * 0.35,
+      BALL_RADIUS * 0.08,
+      0,
+      0,
+      BALL_RADIUS * 1.05,
+    );
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.55, c.ball);
+    grad.addColorStop(1, mixColor(c.ball, '#000000', 0.22));
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = c.ballStroke;
+    ctx.lineWidth = 0.07;
+    ctx.beginPath();
+    ctx.arc(0, 0, BALL_RADIUS, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.rotate(rot);
+    ctx.fillStyle = c.ballStroke;
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+      const px = Math.cos(a) * 0.1;
+      const py = Math.sin(a) * 0.1;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.3;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 0.19, Math.sin(a) * 0.19, 0.045, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawPlayer(
+    ctx: CanvasRenderingContext2D,
+    p: Player,
+    px: number,
+    py: number,
+    s: SimState,
+  ): void {
+    const c = this.theme.colors;
+    const kit = this.playerKit(p);
+    const isActive = p.id === s.active;
+
+    // мягкая объёмная тень
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.beginPath();
+    ctx.ellipse(px + 0.16, py + 0.22, PLAYER_RADIUS * 1.02, PLAYER_RADIUS * 0.74, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (isActive) {
+      const pulse = 0.04 * Math.sin(this.time * 6);
+      ctx.strokeStyle = c.activeRing;
+      ctx.lineWidth = 0.12;
+      ctx.beginPath();
+      ctx.arc(px, py, PLAYER_RADIUS + 0.24 + pulse, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.translate(px, py);
+
+    const makeBodyGradient = (scale = 1): CanvasGradient => {
+      const g = ctx.createRadialGradient(
+        -0.18 * scale,
+        -0.2 * scale,
+        0.05,
+        0,
+        0,
+        PLAYER_RADIUS * 1.08 * scale,
+      );
+      g.addColorStop(0, mixColor(kit.fill, '#ffffff', 0.46));
+      g.addColorStop(0.5, kit.fill);
+      g.addColorStop(1, mixColor(kit.fill, '#000000', 0.38));
+      return g;
+    };
+
+    if (p.slideTimer > 0) {
+      const ang = Math.atan2(p.slideDirY, p.slideDirX);
+      ctx.save();
+      ctx.rotate(ang);
+      ctx.fillStyle = makeBodyGradient(1.1);
+      ctx.strokeStyle = kit.stroke;
+      ctx.lineWidth = 0.11;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, PLAYER_RADIUS * 1.5, PLAYER_RADIUS * 0.85, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 0.08;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, PLAYER_RADIUS * 0.98, PLAYER_RADIUS * 0.42, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (p.role === 'GK' && p.diveTimer > 0) {
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath();
+      ctx.ellipse(0.1, p.diveDirY * 0.4, PLAYER_RADIUS * 0.9, PLAYER_RADIUS * 1.35, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = makeBodyGradient(1.05);
+      ctx.strokeStyle = kit.stroke;
+      ctx.lineWidth = 0.11;
+      ctx.beginPath();
+      ctx.ellipse(0, p.diveDirY * 0.3, PLAYER_RADIUS * 0.88, PLAYER_RADIUS * 1.16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // перчатки вратаря
+      ctx.fillStyle = '#f6f8fb';
+      ctx.strokeStyle = 'rgba(20,30,40,0.5)';
+      ctx.lineWidth = 0.05;
+      for (const sx of [-0.55, 0.55]) {
+        ctx.beginPath();
+        ctx.arc(sx, -p.diveDirY * 0.45, 0.17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = makeBodyGradient();
+      ctx.strokeStyle = kit.stroke;
+      ctx.lineWidth = 0.11;
+      ctx.beginPath();
+      ctx.arc(0, 0, PLAYER_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // кольцо на форме — добавляет объём
+      ctx.strokeStyle = 'rgba(255,255,255,0.24)';
+      ctx.lineWidth = 0.055;
+      ctx.beginPath();
+      ctx.arc(0, 0, PLAYER_RADIUS * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // блик сверху-слева
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+      ctx.lineWidth = 0.07;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, PLAYER_RADIUS * 0.72, Math.PI * 1.08, Math.PI * 1.42);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+
+      // бутсы, показывающие направление движения
+      const dirLen = Math.hypot(p.dirX, p.dirY);
+      if (dirLen > 0.01) {
+        ctx.save();
+        ctx.rotate(Math.atan2(p.dirY, p.dirX));
+        ctx.fillStyle = 'rgba(18, 24, 32, 0.72)';
+        for (const sy of [-0.21, 0.21]) {
+          ctx.beginPath();
+          ctx.ellipse(0.46, sy, 0.16, 0.11, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    // номер с тенью
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.font = '800 0.58px "Arial", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(p.number), 0.025, 0.065);
+    ctx.fillStyle = kit.number;
+    ctx.fillText(String(p.number), 0, 0.03);
+    ctx.restore();
+
+    // указатель активного игрока
+    if (isActive) {
+      const bob = 0.07 * Math.sin(this.time * 5);
+      ctx.fillStyle = c.activeRing;
+      ctx.strokeStyle = 'rgba(10,20,30,0.55)';
+      ctx.lineWidth = 0.05;
+      const tipX = px;
+      const tipY = py - 0.95;
+      ctx.beginPath();
+      ctx.moveTo(tipX - 0.24, tipY - 0.34 + bob);
+      ctx.lineTo(tipX + 0.24, tipY - 0.34 + bob);
+      ctx.lineTo(tipX, tipY + bob);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // заряд удара
+    if (s.charging && isActive) {
+      const r = PLAYER_RADIUS + 0.62;
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.lineWidth = 0.17;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = s.charge > 0.75 ? '#ff5a4f' : '#ffd23f';
+      ctx.lineWidth = 0.16;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(px, py, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(s.charge, 0.02, 1));
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+  }
+
+  render(s: SimState, prev: RenderSnapshot | null, alpha: number): void {
+    const now = performance.now();
+    const dt = this.lastNow ? Math.min(0.1, (now - this.lastNow) / 1000) : 0.016;
+    this.lastNow = now;
+    this.time += dt;
+
+    const ctx = this.ctx;
+    const c = this.theme.colors;
+    const cw = this.cw;
+    const ch = this.ch;
+    const dpr = this.dpr;
+
+    // выбор масштаба: на широком экране — всё поле, на узком/портретном — камера за мячом
+    const portrait = cw < ch * 0.92;
+    let scale: number;
+    if (portrait) {
+      scale = Math.min(cw / 36, ch / (FIELD_H + 11));
+    } else {
+      scale = Math.min(cw / (FIELD_W + 10), ch / (FIELD_H + 11));
+    }
+    scale = Math.max(scale, 1);
+
+    const activePlayer = s.players[s.active] ?? s.players[0];
+    let targetCamX = PITCH_CX;
+    if (portrait) {
+      const hint = activePlayer.x * 0.6 + s.ball.x * 0.4;
+      const halfW = cw / (2 * scale);
+      const minCam = STATIC_WORLD.x + halfW + 6;
+      const maxCam = STATIC_WORLD.x + STATIC_WORLD.w - halfW - 6;
+      targetCamX = clamp(hint, Math.min(minCam, PITCH_CX), Math.max(maxCam, PITCH_CX));
+    }
+    const smooth = Math.min(1, dt * 4.5);
+    this.camX += (targetCamX - this.camX) * smooth;
+    this.camY += (PITCH_CY - this.camY) * smooth;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = c.background;
+    ctx.fillRect(0, 0, cw, ch);
+
+    ctx.setTransform(
+      dpr * scale,
+      0,
+      0,
+      dpr * scale,
+      dpr * (cw / 2 - this.camX * scale),
+      dpr * (ch / 2 - this.camY * scale),
+    );
+
+    if (this.staticLayer) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(
+        this.staticLayer,
+        STATIC_WORLD.x,
+        STATIC_WORLD.y,
+        STATIC_WORLD.w,
+        STATIC_WORLD.h,
+      );
+    }
+
+    // След мяча при быстром полёте
+    const ballSpeed = Math.hypot(s.ball.vx, s.ball.vy);
+    const ballX = prev ? prev.ball.x + (s.ball.x - prev.ball.x) * alpha : s.ball.x;
+    const ballY = prev ? prev.ball.y + (s.ball.y - prev.ball.y) * alpha : s.ball.y;
+    const ballRot = prev ? prev.ball.rot + (s.ball.rot - prev.ball.rot) * alpha : s.ball.rot;
+    if (s.phase === 'playing' && !s.ball.owner && ballSpeed > 8) {
+      this.trail.push({ x: ballX, y: ballY });
+      if (this.trail.length > 9) this.trail.shift();
+    } else if (this.trail.length > 0) {
+      this.trail.shift();
+    }
+    for (let i = 0; i < this.trail.length; i++) {
+      const t = this.trail[i];
+      const a = ((i + 1) / this.trail.length) * 0.28;
+      ctx.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, BALL_RADIUS * (0.45 + 0.4 * ((i + 1) / this.trail.length)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Круг ограничения дистанции при стандартах
+    if (s.restart) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = 0.06;
+      ctx.setLineDash([0.35, 0.35]);
+      ctx.beginPath();
+      ctx.arc(s.ball.x, s.ball.y, 2.4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // игроки
+    for (let i = 0; i < s.players.length; i++) {
+      const p = s.players[i];
+      const pr = prev?.players[i];
+      let px = p.x;
+      let py = p.y;
+      if (pr && s.phase !== 'kickoff' && s.phase !== 'halftime') {
+        const dx = p.x - pr.x;
+        const dy = p.y - pr.y;
+        if (Math.hypot(dx, dy) < 8) {
+          px = pr.x + dx * alpha;
+          py = pr.y + dy * alpha;
+        }
+      }
+      this.drawPlayer(ctx, p, px, py, s);
+    }
+
+    // мяч
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.beginPath();
+    ctx.ellipse(ballX + 0.14, ballY + 0.18, BALL_RADIUS, BALL_RADIUS * 0.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    this.drawBall(ctx, ballX, ballY, ballRot);
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+}

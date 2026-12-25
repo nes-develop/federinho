@@ -1,0 +1,722 @@
+import './style.css';
+import { InputController } from './input';
+import { Renderer, type RenderSnapshot } from './render';
+import { DEFAULT_STADIUM_ID, STADIUMS, type StadiumTheme } from './stadiums';
+import {
+  FIXED_DT,
+  FORMATION_NAME,
+  TACTIC_NAMES,
+  abandonMatch,
+  createMatch,
+  step,
+  type SimState,
+} from './sim';
+import {
+  addMatch,
+  downloadLog,
+  getLogSummary,
+  getNickname,
+  logEvent,
+  logMatchEnd,
+  logMatchStart,
+  setNickname,
+  type MatchRecord,
+} from './storage';
+
+type ScreenName = 'menu' | 'modes' | 'name' | 'match' | 'result';
+
+const APP_VERSION = '0.1.0';
+
+const STUBS: Record<string, { title: string; version: string; text: string }> = {
+  player: {
+    title: 'Мой игрок',
+    version: 'v0.4',
+    text: 'Персонаж с параметрами: скорость, удар, пас, выносливость. Опыт за матчи и рост характеристик.',
+  },
+  scenario: {
+    title: 'Сценарий дня',
+    version: 'v0.6',
+    text: 'Один общий челлендж для всех, таблица результатов и короткий повтор яркой секунды.',
+  },
+  league: {
+    title: 'Лига',
+    version: 'v0.7',
+    text: 'Онлайн 1v1 на серверной симуляции и приватные комнаты по коду для друзей и школы.',
+  },
+  cup: {
+    title: 'Federinho Cup',
+    version: 'v0.8',
+    text: 'Турнирный режим и события: сетка, расписание и админка для организаторов.',
+  },
+  online: {
+    title: 'Онлайн 1v1',
+    version: 'v0.7',
+    text: 'Серверная симуляция на том же sim.ts и матчи с другими игроками.',
+  },
+  room: {
+    title: 'Комната по коду',
+    version: 'v0.7',
+    text: 'Приватная комната для друзей и школы: создай комнату и поделись кодом.',
+  },
+};
+
+const HELP_HTML = `
+  <div class="help-list">
+    <div class="help-row"><span>Движение</span><b>WASD / стрелки / стик</b></div>
+    <div class="help-row"><span>Пас ближнему по направлению</span><b>Space / X</b></div>
+    <div class="help-row"><span>Пас вперёд (на ход)</span><b>E</b></div>
+    <div class="help-row"><span>Удар с зарядом (держать)</span><b>J / Z</b></div>
+    <div class="help-row"><span>Рывок (тратит выносливость)</span><b>Shift</b></div>
+    <div class="help-row"><span>Подкат / отбор</span><b>K / C</b></div>
+    <div class="help-row"><span>Смена игрока</span><b>Tab / Q</b></div>
+    <div class="help-row"><span>Тактика: прессинг / баланс / назад</span><b>T</b></div>
+    <div class="help-row"><span>Пауза</span><b>Esc / P</b></div>
+  </div>
+  <p>Матч 6+1 (шесть полевых и вратарь), два тайма по 90 секунд. Ауты ногой, офсайда нет. Чем дольше держишь удар — тем сильнее бьёт игрок, но тем меньше точность. На телефоне появятся экранный джойстик и кнопки.</p>
+`;
+
+const app = document.querySelector<HTMLDivElement>('#app');
+if (!app) throw new Error('#app не найден');
+
+app.innerHTML = `
+  <div class="app">
+    <section class="screen menu-screen" id="screen-menu">
+      <div class="menu-content">
+        <div class="logo">
+          <div class="logo-ball" aria-hidden="true">⚽</div>
+          <h1>FEDERINHO</h1>
+          <p class="tagline">детский онлайн-футбол</p>
+          <span class="version-badge">v0.1 · первый матч</span>
+        </div>
+        <nav class="menu-list" aria-label="Главное меню">
+          <button class="menu-btn primary" data-go="modes">
+            <span class="menu-btn-title">Играть</span>
+            <span class="menu-btn-sub">Против ИИ · 6+1 · ВЭБ Арена</span>
+          </button>
+          <button class="menu-btn" data-stub="player">
+            <span class="menu-btn-title">Мой игрок</span>
+            <span class="menu-btn-sub">Скоро появится · v0.4</span>
+          </button>
+          <button class="menu-btn" data-stub="scenario">
+            <span class="menu-btn-title">Сценарий дня</span>
+            <span class="menu-btn-sub">Скоро появится · v0.6</span>
+          </button>
+          <button class="menu-btn" data-stub="league">
+            <span class="menu-btn-title">Лига</span>
+            <span class="menu-btn-sub">Скоро появится · v0.7</span>
+          </button>
+          <button class="menu-btn" data-stub="cup">
+            <span class="menu-btn-title">Federinho Cup</span>
+            <span class="menu-btn-sub">Скоро появится · v0.8</span>
+          </button>
+        </nav>
+        <footer class="menu-footer">
+          <button class="link-btn" id="btn-help">Как играть</button>
+          <button class="link-btn" id="btn-log">Лог матчей: <span id="log-count">0</span></button>
+        </footer>
+      </div>
+    </section>
+
+    <section class="screen" id="screen-modes">
+      <div class="panel-page">
+        <button class="back-btn" data-go="menu">← Назад</button>
+        <h2>Играть</h2>
+        <p class="page-sub">Выбери режим. В v0.1 доступен матч против ИИ.</p>
+        <div class="cards">
+          <button class="mode-card active" id="btn-play-ai">
+            <div class="mode-card-icon" aria-hidden="true">⚽</div>
+            <div class="mode-card-text">
+              <h3>Против ИИ</h3>
+              <p>Один матч 6+1 на ВЭБ Арене. Два тайма по 90 секунд.</p>
+            </div>
+            <span class="pill">Играть</span>
+          </button>
+          <button class="mode-card locked" data-stub="online">
+            <div class="mode-card-icon" aria-hidden="true">🎮</div>
+            <div class="mode-card-text">
+              <h3>Онлайн 1v1</h3>
+              <p>Игра с другом по сети на одной симуляции.</p>
+            </div>
+            <span class="pill soon">Скоро · v0.7</span>
+          </button>
+          <button class="mode-card locked" data-stub="room">
+            <div class="mode-card-icon" aria-hidden="true">🔑</div>
+            <div class="mode-card-text">
+              <h3>Комната по коду</h3>
+              <p>Приватный матч для друзей и школы.</p>
+            </div>
+            <span class="pill soon">Скоро · v0.7</span>
+          </button>
+          <button class="mode-card locked" data-stub="cup">
+            <div class="mode-card-icon" aria-hidden="true">🏆</div>
+            <div class="mode-card-text">
+              <h3>Federinho Cup</h3>
+              <p>Турниры и события внутри игры.</p>
+            </div>
+            <span class="pill soon">Скоро · v0.8</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen" id="screen-name">
+      <div class="panel-page narrow">
+        <button class="back-btn" data-go="modes">← Назад</button>
+        <h2>Как тебя зовут?</h2>
+        <p class="page-sub">Никнейм нужен для лога матчей. Без регистрации и паролей.</p>
+        <form id="name-form" class="name-form" novalidate>
+          <label for="name-input" class="sr-only">Никнейм</label>
+          <input id="name-input" type="text" maxlength="16" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="Например, Федя" />
+          <p class="field-hint">2–16 символов: буквы, цифры, пробел или дефис</p>
+          <p class="field-error" id="name-error" role="alert"></p>
+          <button type="submit" class="btn btn-primary btn-big">Начать матч ⚽</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="screen match-screen" id="screen-match">
+      <canvas id="game-canvas"></canvas>
+      <div class="hud">
+        <div class="hud-top">
+          <div class="hud-tactic">
+            <span class="hud-label">Тактика</span>
+            <button class="tactic-btn" id="btn-tactic" title="Сменить тактику (T)">
+              <span id="tactic-name">Баланс</span><span class="key-badge">T</span>
+            </button>
+          </div>
+          <div class="scoreboard">
+            <div class="score-team home" id="hud-home-name">Игрок</div>
+            <div class="score-num" id="hud-score">0 : 0</div>
+            <div class="score-team away">ИИ</div>
+            <div class="score-meta"><span id="hud-half">1-й тайм</span> · <span id="hud-time">1:30</span></div>
+          </div>
+          <button class="pause-btn" id="btn-pause" title="Пауза (Esc)">⏸ Пауза</button>
+        </div>
+        <div class="hud-bottom">
+          <div class="hints-panel" id="hints-panel">
+            <div class="hint-row"><kbd>WASD</kbd> / <kbd>стрелки</kbd> — движение</div>
+            <div class="hint-row"><kbd>Space</kbd> — пас · <kbd>E</kbd> — пас вперёд</div>
+            <div class="hint-row"><kbd>J</kbd> — удар (держать — сила) · <kbd>K</kbd> — подкат</div>
+            <div class="hint-row"><kbd>Shift</kbd> — рывок · <kbd>Tab</kbd> — смена · <kbd>T</kbd> — тактика</div>
+          </div>
+          <div class="bars">
+            <div class="bar-row"><span class="bar-label">Выносливость</span><div class="bar"><div class="bar-fill stamina" id="bar-stamina"></div></div></div>
+            <div class="bar-row charge-row" id="charge-row"><span class="bar-label">Заряд удара</span><div class="bar"><div class="bar-fill charge" id="bar-charge"></div></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="restart-hint hidden" id="restart-hint"></div>
+      <div class="banner hidden" id="banner">
+        <div class="banner-main" id="banner-main"></div>
+        <div class="banner-sub" id="banner-sub"></div>
+      </div>
+      <div class="overlay hidden" id="pause-overlay">
+        <div class="modal-card pause-card">
+          <h2>Пауза</h2>
+          <p class="page-sub" id="pause-score-line">Счёт 0 : 0</p>
+          <div class="modal-actions vertical">
+            <button class="btn btn-primary" id="btn-resume">Продолжить</button>
+            <button class="btn" id="btn-abandon">Завершить матч</button>
+          </div>
+        </div>
+      </div>
+      <div class="touch-controls" id="touch-controls">
+        <div class="joystick" data-joystick>
+          <div class="joystick-base"></div>
+          <div class="joystick-knob" data-joystick-knob></div>
+        </div>
+        <div class="touch-buttons">
+          <button class="tbtn small" data-action="switch">Смена</button>
+          <button class="tbtn small" data-action="sprint">Рывок</button>
+          <button class="tbtn small" data-action="through">Вперёд</button>
+          <button class="tbtn small" data-action="slide">Подкат</button>
+          <button class="tbtn pass" data-action="pass">Пас</button>
+          <button class="tbtn shoot" data-action="shoot">Удар</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen" id="screen-result"></section>
+
+    <div class="overlay hidden" id="modal-overlay" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <button class="modal-close" id="modal-close" aria-label="Закрыть">×</button>
+        <h2 id="modal-title"></h2>
+        <div id="modal-body" class="modal-body"></div>
+        <div class="modal-actions"><button class="btn btn-primary" id="modal-ok">Понятно</button></div>
+      </div>
+    </div>
+  </div>
+`;
+
+function $<T extends HTMLElement>(sel: string): T {
+  const el = document.querySelector<T>(sel);
+  if (!el) throw new Error(`Элемент не найден: ${sel}`);
+  return el;
+}
+
+const resultScreen = $<HTMLElement>('#screen-result');
+const modalOverlay = $<HTMLElement>('#modal-overlay');
+const modalTitle = $<HTMLElement>('#modal-title');
+const modalBody = $<HTMLElement>('#modal-body');
+const nameForm = $<HTMLFormElement>('#name-form');
+const nameInput = $<HTMLInputElement>('#name-input');
+const nameError = $<HTMLElement>('#name-error');
+const canvas = $<HTMLCanvasElement>('#game-canvas');
+const hudScore = $<HTMLElement>('#hud-score');
+const hudHalf = $<HTMLElement>('#hud-half');
+const hudTime = $<HTMLElement>('#hud-time');
+const hudHomeName = $<HTMLElement>('#hud-home-name');
+const tacticName = $<HTMLElement>('#tactic-name');
+const barStamina = $<HTMLElement>('#bar-stamina');
+const barCharge = $<HTMLElement>('#bar-charge');
+const chargeRow = $<HTMLElement>('#charge-row');
+const restartHint = $<HTMLElement>('#restart-hint');
+const banner = $<HTMLElement>('#banner');
+const bannerMain = $<HTMLElement>('#banner-main');
+const bannerSub = $<HTMLElement>('#banner-sub');
+const pauseOverlay = $<HTMLElement>('#pause-overlay');
+const pauseScoreLine = $<HTMLElement>('#pause-score-line');
+const touchControls = $<HTMLElement>('#touch-controls');
+const logCountEl = $<HTMLElement>('#log-count');
+
+const input = new InputController();
+input.bindTouchControls(touchControls);
+
+const isTouchDevice = (): boolean => {
+  try {
+    return window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+  } catch {
+    return false;
+  }
+};
+if (isTouchDevice()) document.body.classList.add('touch-device');
+
+const theme: StadiumTheme = STADIUMS[DEFAULT_STADIUM_ID];
+
+let screen: ScreenName = 'menu';
+let sim: SimState | null = null;
+let renderer: Renderer | null = null;
+let rafId = 0;
+let paused = false;
+let accumulator = 0;
+let lastFrame = 0;
+let prevSnap: RenderSnapshot | null = null;
+let matchNickname = '';
+let matchLogged = false;
+let abandonedFlag = false;
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function formatTime(seconds: number): string {
+  const total = Math.max(0, Math.ceil(seconds));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function showScreen(next: ScreenName): void {
+  if (screen === 'match' && next !== 'match') {
+    input.setEnabled(false);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  }
+  screen = next;
+  document.querySelectorAll<HTMLElement>('.screen').forEach((el) => {
+    el.classList.toggle('active', el.id === `screen-${next}`);
+  });
+  if (next === 'menu') {
+    logCountEl.textContent = String(getLogSummary().matches);
+  }
+  if (next === 'name') {
+    nameInput.value = getNickname() ?? '';
+    nameError.textContent = '';
+    if (!isTouchDevice()) setTimeout(() => nameInput.focus(), 40);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Модальные окна
+// ---------------------------------------------------------------------------
+
+function openModal(title: string, bodyHtml: string): void {
+  modalTitle.textContent = title;
+  modalBody.innerHTML = bodyHtml;
+  modalOverlay.classList.remove('hidden');
+}
+
+function closeModal(): void {
+  modalOverlay.classList.add('hidden');
+}
+
+function openStub(key: string): void {
+  const stub = STUBS[key];
+  if (!stub) return;
+  openModal(
+    stub.title,
+    `<p><span class="soon-badge">Скоро появится · ${stub.version}</span></p><p>${stub.text}</p>`,
+  );
+}
+
+$('#modal-close').addEventListener('click', closeModal);
+$('#modal-ok').addEventListener('click', closeModal);
+modalOverlay.addEventListener('click', (e) => {
+  if (e.target === modalOverlay) closeModal();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !modalOverlay.classList.contains('hidden')) {
+    e.preventDefault();
+    closeModal();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Навигация меню
+// ---------------------------------------------------------------------------
+
+document.querySelectorAll<HTMLElement>('[data-go]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const go = btn.dataset.go as ScreenName | undefined;
+    if (go) showScreen(go);
+  });
+});
+document.querySelectorAll<HTMLElement>('[data-stub]').forEach((btn) => {
+  btn.addEventListener('click', () => openStub(btn.dataset.stub ?? ''));
+});
+$('#btn-play-ai').addEventListener('click', () => showScreen('name'));
+$('#btn-help').addEventListener('click', () => openModal('Как играть', HELP_HTML));
+$('#btn-log').addEventListener('click', () => {
+  downloadLog();
+  logEvent('log_downloaded', { matches: getLogSummary().matches });
+});
+
+nameForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = nameInput.value.trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 16) {
+    nameError.textContent = 'Никнейм должен быть от 2 до 16 символов.';
+    return;
+  }
+  if (!/^[\p{L}\p{N} _-]+$/u.test(name)) {
+    nameError.textContent = 'Можно использовать буквы, цифры, пробел, дефис и «_».';
+    return;
+  }
+  nameError.textContent = '';
+  setNickname(name);
+  startMatch(name);
+});
+
+// ---------------------------------------------------------------------------
+// Матч
+// ---------------------------------------------------------------------------
+
+function startMatch(nickname: string): void {
+  matchNickname = nickname;
+  sim = createMatch({
+    seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
+  });
+  matchLogged = false;
+  abandonedFlag = false;
+  paused = false;
+  accumulator = 0;
+  prevSnap = null;
+
+  hudHomeName.textContent = nickname;
+  pauseOverlay.classList.add('hidden');
+  banner.classList.add('hidden');
+  restartHint.classList.add('hidden');
+  setText(bannerMain, '');
+  setText(bannerSub, '');
+
+  logMatchStart({
+    nickname,
+    stadiumId: theme.id,
+    formation: FORMATION_NAME,
+    mode: 'ai',
+  });
+
+  showScreen('match');
+  renderer = new Renderer(canvas, theme);
+  renderer.resize();
+  prevSnap = renderer.snapshot(sim);
+
+  input.clear();
+  input.setEnabled(true);
+  updateHud(sim);
+  updateOverlays(sim);
+
+  lastFrame = performance.now();
+  if (rafId) cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(loop);
+}
+
+function loop(now: number): void {
+  rafId = 0;
+  if (screen !== 'match' || !sim || !renderer) return;
+  const dtReal = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 1 / 60;
+  lastFrame = now;
+
+  if (!paused) {
+    accumulator += dtReal;
+    let steps = 0;
+    while (accumulator >= FIXED_DT && steps < 6) {
+      prevSnap = renderer.snapshot(sim);
+      step(sim, input.sample());
+      accumulator -= FIXED_DT;
+      steps++;
+      handleSimEvents();
+      if (matchLogged) return;
+    }
+    const alpha = Math.min(1, accumulator / FIXED_DT);
+    renderer.render(sim, prevSnap, alpha);
+    updateHud(sim);
+    updateOverlays(sim);
+  }
+
+  if (screen === 'match' && !matchLogged) {
+    rafId = requestAnimationFrame(loop);
+  }
+}
+
+function handleSimEvents(): void {
+  if (!sim) return;
+  const events = sim.events.splice(0);
+  for (const ev of events) {
+    if (ev.type === 'goal') {
+      logEvent('goal', {
+        team: ev.team === 0 ? 'home' : 'away',
+        scorer: ev.scorer,
+        minute: ev.minute,
+        score_for: sim.score[0],
+        score_against: sim.score[1],
+      });
+    } else if (ev.type === 'half_end') {
+      logEvent('half_end', {
+        half: ev.half,
+        score_for: sim.score[0],
+        score_against: sim.score[1],
+      });
+    } else if (ev.type === 'match_end') {
+      finalizeMatch(abandonedFlag);
+      return;
+    }
+  }
+}
+
+function finalizeMatch(abandoned: boolean): void {
+  if (!sim || matchLogged) return;
+  matchLogged = true;
+  const scoreFor = sim.score[0];
+  const scoreAgainst = sim.score[1];
+  const result: MatchRecord['result'] =
+    scoreFor > scoreAgainst ? 'win' : scoreFor < scoreAgainst ? 'loss' : 'draw';
+  const record = addMatch({
+    nickname: matchNickname,
+    opponentType: 'ai',
+    scoreFor,
+    scoreAgainst,
+    result,
+    duration: Math.round(sim.elapsed * 10) / 10,
+    stadiumId: theme.id,
+    formation: FORMATION_NAME,
+    completed: !abandoned,
+    stats: {
+      shotsFor: sim.stats.shots[0],
+      shotsAgainst: sim.stats.shots[1],
+      savesFor: sim.stats.saves[0],
+      savesAgainst: sim.stats.saves[1],
+      passesFor: sim.stats.passCount[0],
+      passesAgainst: sim.stats.passCount[1],
+      possessionFor: Math.round(sim.stats.possession[0]),
+      possessionAgainst: Math.round(sim.stats.possession[1]),
+    },
+  });
+  logMatchEnd(record);
+  paused = false;
+  pauseOverlay.classList.add('hidden');
+  showResult(record);
+}
+
+function showResult(record: MatchRecord): void {
+  const title =
+    record.result === 'win' ? 'ПОБЕДА!' : record.result === 'draw' ? 'НИЧЬЯ' : 'ПОРАЖЕНИЕ';
+  const emoji = record.result === 'win' ? '🏆' : record.result === 'draw' ? '🤝' : '💪';
+  const abandonedEmoji = '🏁';
+  const totalPoss = record.stats.possessionFor + record.stats.possessionAgainst;
+  const poss = totalPoss > 0 ? Math.round((record.stats.possessionFor / totalPoss) * 100) : 50;
+  const mins = Math.floor(record.duration / 60);
+  const secs = Math.round(record.duration % 60);
+  const safeName = escapeHtml(record.nickname);
+  resultScreen.innerHTML = `
+    <div class="result-card">
+      <div class="result-emoji" aria-hidden="true">${record.completed ? emoji : abandonedEmoji}</div>
+      <h2 class="result-title ${record.completed ? record.result : 'draw'}">${record.completed ? title : 'МАТЧ ЗАВЕРШЁН'}</h2>
+      ${record.completed ? '' : '<p class="page-sub">Досрочно · результат сохранён</p>'}
+      <div class="result-score">
+        <span class="home-name">${safeName}</span>
+        <span class="score-big">${record.scoreFor} : ${record.scoreAgainst}</span>
+        <span class="away-name">ИИ</span>
+      </div>
+      <div class="result-stats">
+        <div><span>Удары</span><b>${record.stats.shotsFor} : ${record.stats.shotsAgainst}</b></div>
+        <div><span>Сейвы вратаря</span><b>${record.stats.savesFor} : ${record.stats.savesAgainst}</b></div>
+        <div><span>Владение</span><b>${poss}%</b></div>
+        <div><span>Время матча</span><b>${mins}:${String(secs).padStart(2, '0')}</b></div>
+      </div>
+      <p class="result-meta">${theme.title} · расстановка ${record.formation} · результат сохранён в локальный лог</p>
+      <div class="modal-actions">
+        <button class="btn btn-primary btn-big" id="btn-again">Играть ещё</button>
+        <button class="btn" id="btn-to-menu">В меню</button>
+      </div>
+    </div>
+  `;
+  resultScreen.querySelector('#btn-again')?.addEventListener('click', () => {
+    startMatch(record.nickname);
+  });
+  resultScreen.querySelector('#btn-to-menu')?.addEventListener('click', () => showScreen('menu'));
+  showScreen('result');
+}
+
+function togglePause(force?: boolean): void {
+  if (screen !== 'match' || !sim || matchLogged) return;
+  const next = force ?? !paused;
+  if (next === paused) return;
+  paused = next;
+  if (paused) {
+    sim.charging = false;
+    sim.charge = 0;
+    input.setEnabled(false);
+    pauseScoreLine.textContent = `Счёт ${sim.score[0]} : ${sim.score[1]} · ${sim.half === 1 ? '1-й тайм' : '2-й тайм'}`;
+    pauseOverlay.classList.remove('hidden');
+    updateHud(sim);
+  } else {
+    pauseOverlay.classList.add('hidden');
+    input.setEnabled(true);
+    input.clear();
+    accumulator = 0;
+    lastFrame = performance.now();
+  }
+}
+
+input.onPausePressed(() => {
+  if (screen === 'match') togglePause();
+});
+
+$('#btn-pause').addEventListener('click', () => togglePause(true));
+$('#btn-resume').addEventListener('click', () => togglePause(false));
+$('#btn-tactic').addEventListener('click', () => {
+  if (screen === 'match' && !paused) input.queueTactic();
+});
+$('#btn-abandon').addEventListener('click', () => {
+  if (!sim || matchLogged) return;
+  abandonedFlag = true;
+  sim.charging = false;
+  sim.charge = 0;
+  abandonMatch(sim);
+  handleSimEvents();
+});
+
+function updateHud(s: SimState): void {
+  setText(hudScore, `${s.score[0]} : ${s.score[1]}`);
+  setText(hudHalf, s.half === 1 ? '1-й тайм' : '2-й тайм');
+  setText(hudTime, formatTime(s.halfTimeLeft));
+  setText(tacticName, TACTIC_NAMES[s.tactic] ?? 'Баланс');
+  const active = s.players[s.active];
+  if (active) {
+    const st = Math.round(active.stamina);
+    barStamina.style.width = `${st}%`;
+    barStamina.classList.toggle('mid', st >= 30 && st < 60);
+    barStamina.classList.toggle('low', st < 30);
+  }
+  chargeRow.classList.toggle('visible', s.charging);
+  barCharge.style.width = `${Math.round(s.charge * 100)}%`;
+}
+
+function updateOverlays(s: SimState): void {
+  let main = '';
+  let sub = '';
+  let showBanner = true;
+  if (s.phase === 'kickoff') {
+    const n = Math.max(1, Math.ceil(s.phaseTimer));
+    main = String(n);
+    sub = s.half === 1 && s.elapsed < 0.5 ? 'Приготовься!' : 'Старт!';
+  } else if (s.phase === 'halftime') {
+    main = 'Перерыв';
+    sub = 'Скоро 2-й тайм';
+  } else if (s.phase === 'goal' && s.lastGoal) {
+    const g = s.lastGoal;
+    main = g.team === 0 ? 'ГОЛ!' : 'ГОЛ ИИ';
+    sub = g.ownGoal ? 'Автогол' : g.team === 0 ? `Забивает ${matchNickname}` : 'Забивает ИИ';
+  } else {
+    showBanner = false;
+  }
+  banner.classList.toggle('hidden', !showBanner);
+  if (showBanner) {
+    banner.dataset.kind = s.phase;
+    setText(bannerMain, main);
+    setText(bannerSub, sub);
+  }
+
+  const r = s.restart;
+  let hint = '';
+  if (s.phase === 'playing' && r && r.team === 0 && r.taker === s.active) {
+    const touch = isTouchDevice();
+    if (r.type === 'kickoff') {
+      hint = touch ? 'Разыграй мяч: ПАС или УДАР' : 'Разыграй мяч: Space — пас, зажми J — удар';
+    } else if (r.type === 'kickin') {
+      hint = touch
+        ? 'Аут ногой: подойди к мячу и нажми ПАС или УДАР'
+        : 'Аут ногой: подойди к мячу и нажми Space (пас) или зажми J (удар)';
+    } else {
+      hint = touch ? 'Удар от ворот: нажми ПАС или УДАР' : 'Удар от ворот: Space — пас, зажми J — удар';
+    }
+  }
+  restartHint.classList.toggle('hidden', !hint);
+  if (hint) setText(restartHint, hint);
+}
+
+window.addEventListener('resize', () => {
+  if (screen === 'match') renderer?.resize();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && screen === 'match' && !paused) togglePause(true);
+});
+
+// ---------------------------------------------------------------------------
+// Старт приложения
+// ---------------------------------------------------------------------------
+
+declare global {
+  interface Window {
+    __federinho?: {
+      getState: () => SimState | null;
+      getScreen: () => ScreenName;
+      input: InputController;
+    };
+  }
+}
+
+if (import.meta.env.DEV) {
+  window.__federinho = {
+    getState: () => sim,
+    getScreen: () => screen,
+    input,
+  };
+}
+
+logEvent('session_start', { version: APP_VERSION });
+showScreen('menu');
