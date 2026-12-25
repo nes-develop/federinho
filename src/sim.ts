@@ -197,6 +197,8 @@ export interface Ball {
   kickType: BallKickType;
   /** Защитник уже проверялся на игру рукой при этом ударе. */
   handChecked: boolean;
+  /** Мяч летит поверх стенки/полевых (стандарты) — полевые его не перехватывают. */
+  overWallTimer: number;
 }
 
 export type RestartType = 'kickoff' | 'kickin' | 'goalkick' | 'freekick' | 'corner';
@@ -237,6 +239,7 @@ export type SimEvent =
   | { type: 'foul'; team: Team; victim: number; kind: FoulKind; x: number; y: number }
   | { type: 'setpiece'; piece: 'freekick' | 'corner'; team: Team; x: number; y: number }
   | { type: 'whistle' }
+  | { type: 'training_reset' }
   | { type: 'half_end'; half: 1 }
   | { type: 'match_end'; score: [number, number] }
   | { type: 'tactic'; tactic: Tactic };
@@ -271,9 +274,15 @@ export interface SimState {
   /** Режим тренировки: без таймера и счёта, соперники-манекены. */
   training: boolean;
   trainingFreekickStarted: boolean;
-  /** Направление прицела активного игрока во время заряда удара. */
+  /** Направление прицела активного игрока (видно при заряде и на стандартах). */
   aimX: number;
   aimY: number;
+  /** Закрутка при стандарте: -1..1 (A/D). */
+  aimSpin: number;
+  /** Буфер удара/паса сходу: нажали до приёма мяча. */
+  oneTouch: 'pass' | 'through' | 'shoot' | null;
+  oneTouchTimer: number;
+  shootWasDown: boolean;
 }
 
 export interface InputFrame {
@@ -444,6 +453,7 @@ export function createMatch(
       lastTouchPlayer: null,
       kickType: null,
       handChecked: false,
+      overWallTimer: 0,
     },
     score: [0, 0],
     active: kickoffTakerIndex(0),
@@ -468,6 +478,10 @@ export function createMatch(
     trainingFreekickStarted: false,
     aimX: 0,
     aimY: 0,
+    aimSpin: 0,
+    oneTouch: null,
+    oneTouchTimer: 0,
+    shootWasDown: false,
   };
   setupKickoff(s, 0);
   return s;
@@ -485,6 +499,10 @@ function setupKickoff(s: SimState, kickoffTeam: Team): void {
   s.manualControlTimer = 0;
   s.aimX = 0;
   s.aimY = 0;
+  s.aimSpin = 0;
+  s.oneTouch = null;
+  s.oneTouchTimer = 0;
+  s.shootWasDown = false;
 
   const b = s.ball;
   b.x = PITCH_CX;
@@ -639,6 +657,7 @@ function kickBall(
   b.ownerTime = 0;
   b.kickType = kickType;
   b.handChecked = false;
+  b.overWallTimer = 0;
   b.lastTouchTeam = p.team;
   b.lastTouchPlayer = p.id;
   p.kickCooldown = Math.max(p.kickCooldown, 0.36);
@@ -687,6 +706,8 @@ function doPass(
 
 function humanPass(s: SimState, p: Player, input: InputFrame, through: boolean): void {
   const b = s.ball;
+  const lofted =
+    through && s.restart !== null && (s.restart.type === 'freekick' || s.restart.type === 'corner');
   let ax = input.moveX;
   let ay = input.moveY;
   const al = Math.hypot(ax, ay);
@@ -735,6 +756,7 @@ function humanPass(s: SimState, p: Player, input: InputFrame, through: boolean):
     tx = clamp(best.x + ad * run, 1.8, FIELD_W - 1.8);
     ty = clamp(best.y + (PITCH_CY - best.y) * 0.08, 1, FIELD_H - 1);
     doPass(s, p, best, tx, ty, 0.06, undefined, true);
+    if (lofted) s.ball.overWallTimer = 0.42;
   } else {
     const d = Math.hypot(best.x - p.x, best.y - p.y);
     const lead = clamp(d / 13, 0.05, 0.45);
@@ -752,6 +774,39 @@ function computeShotAim(
   aimY: number,
 ): { dx: number; dy: number } {
   const b = s.ball;
+  const ad = attackDir(p.team);
+  const goalX = p.team === 0 ? FIELD_W : 0;
+  const dGoal = Math.hypot(goalX - b.x, PITCH_CY - b.y);
+  const humanKicker =
+    p.id === s.active &&
+    (b.owner === p.id || (s.restart !== null && s.restart.taker === p.id));
+
+  if (humanKicker) {
+    // Человек всегда бьёт в сторону ворот соперника: WASD двигает игрока,
+    // но не сбивает прицел. Вверх/вниз — выбор точки в створе.
+    const lat = Math.abs(aimY) < 0.15 ? 0 : clamp(aimY, -1, 1);
+    let targetY: number;
+    if (Math.abs(lat) < 0.22 && dGoal < 30) {
+      const oppGk = s.players[((1 - p.team) as Team) * TEAM_SIZE];
+      const side =
+        Math.abs(oppGk.y - PITCH_CY) < 0.25
+          ? p.id % 2 === 0
+            ? 1
+            : -1
+          : oppGk.y > PITCH_CY
+            ? -1
+            : 1;
+      targetY = PITCH_CY + side * (GOAL_HALF - 1.0);
+    } else {
+      targetY = PITCH_CY + lat * (GOAL_HALF - 0.9);
+    }
+    const gx = goalX - b.x;
+    const gy = targetY - b.y;
+    const gl = Math.hypot(gx, gy) || 1;
+    return { dx: gx / gl, dy: gy / gl };
+  }
+
+  // ИИ: aimX/aimY — вектор на цель.
   const al = Math.hypot(aimX, aimY);
   let dx: number;
   let dy: number;
@@ -763,45 +818,17 @@ function computeShotAim(
     dx = aimX / al;
     dy = aimY / al;
   }
-  const ad = attackDir(p.team);
-  const goalX = p.team === 0 ? FIELD_W : 0;
-  const dGoal = Math.hypot(goalX - p.x, PITCH_CY - p.y);
-  const humanKicker =
-    p.id === s.active &&
-    (b.owner === p.id || (s.restart !== null && s.restart.taker === p.id));
-
-  let lat: number;
-  if (humanKicker) {
-    lat = al < 0.15 ? 0 : clamp(aimY, -1, 1);
-  } else {
-    lat = clamp((aimY - (PITCH_CY - b.y)) / (GOAL_HALF - 0.9), -1, 1);
-  }
-
   if (dx * ad > 0 && dGoal < 38) {
+    const lat = clamp((aimY - (PITCH_CY - b.y)) / (GOAL_HALF - 0.9), -1, 1);
     const toGx = goalX - b.x;
     const toGy = PITCH_CY - b.y;
     const dG = Math.hypot(toGx, toGy) || 1;
     const align = (dx * toGx + dy * toGy) / dG;
     if (align > 0.1) {
-      let targetY: number;
-      // Если ребёнок бьёт без подправки вверх/вниз — целимся в угол подальше от вратаря.
-      if (humanKicker && Math.abs(lat) < 0.22 && dGoal < 30) {
-        const oppGk = s.players[((1 - p.team) as Team) * TEAM_SIZE];
-        const side =
-          Math.abs(oppGk.y - PITCH_CY) < 0.25
-            ? p.id % 2 === 0
-              ? 1
-              : -1
-            : oppGk.y > PITCH_CY
-              ? -1
-              : 1;
-        targetY = PITCH_CY + side * (GOAL_HALF - 1.0);
-      } else {
-        targetY = PITCH_CY + lat * (GOAL_HALF - 0.9);
-      }
-      const tgx = (goalX - b.x) / dG;
+      const targetY = PITCH_CY + lat * (GOAL_HALF - 0.9);
+      const tgx = toGx / dG;
       const tgy = (targetY - b.y) / dG;
-      const w = clamp((align - 0.1) / 0.7, 0, 1) * (humanKicker ? 0.86 : 0.76);
+      const w = clamp((align - 0.1) / 0.7, 0, 1) * 0.76;
       dx = dx * (1 - w) + tgx * w;
       dy = dy * (1 - w) + tgy * w;
       const nl = Math.hypot(dx, dy) || 1;
@@ -812,26 +839,42 @@ function computeShotAim(
   return { dx, dy };
 }
 
-function performShot(s: SimState, p: Player, charge: number, aimX: number, aimY: number): void {
+function performShot(
+  s: SimState,
+  p: Player,
+  charge: number,
+  aimX: number,
+  aimY: number,
+  oneTouch = false,
+): void {
   const aim = computeShotAim(s, p, aimX, aimY);
   const dx = aim.dx;
   const dy = aim.dy;
-  const spread = (0.02 + 0.085 * charge) * (p.stamina < 25 ? 1.35 : 1);
+  const setPieceKick =
+    s.restart !== null && (s.restart.type === 'freekick' || s.restart.type === 'corner');
+  const human = p.id === s.active;
+  const curl = human && setPieceKick ? clamp(aimX, -1, 1) * 0.85 : 0;
+  const spread = (0.02 + 0.085 * charge) * (p.stamina < 25 ? 1.35 : 1) * (oneTouch ? 1.9 : 1);
   const ang = (nextRand(s) * 2 - 1) * spread;
   const ca = Math.cos(ang);
   const sa = Math.sin(ang);
   const rx = dx * ca - dy * sa;
   const ry = dx * sa + dy * ca;
-  const speed = 14.5 + 11.5 * charge + (p.stamina > 70 ? 0.7 : 0);
+  const speed = (14.5 + 11.5 * charge + (p.stamina > 70 ? 0.7 : 0)) * (oneTouch ? 0.95 : 1);
   const perpX = -ry;
   const perpY = rx;
   const latVel = p.vx * perpX + p.vy * perpY;
-  const spin = clamp(latVel * 0.055, -0.45, 0.45) + (nextRand(s) * 2 - 1) * 0.12 * charge;
+  const spin =
+    clamp(latVel * 0.055, -0.45, 0.45) +
+    (nextRand(s) * 2 - 1) * 0.12 * charge +
+    curl;
   s.passTarget = null;
   s.passTimer = 0;
   s.aimX = 0;
   s.aimY = 0;
+  s.aimSpin = 0;
   kickBall(s, p, rx, ry, speed, spin, 'shot');
+  if (setPieceKick) s.ball.overWallTimer = 0.4;
   s.stats.shots[p.team]++;
   s.events.push({ type: 'shot', team: p.team, player: p.id, charge });
 }
@@ -879,7 +922,10 @@ function triggerSlide(s: SimState, p: Player, dx: number, dy: number): void {
 
 function handleHumanKicks(s: SimState, input: InputFrame, dt: number): void {
   const p = s.players[s.active];
-  if (p.team !== 0) return;
+  if (p.team !== 0) {
+    s.shootWasDown = input.shoot;
+    return;
+  }
   const b = s.ball;
   const d = Math.hypot(p.x - b.x, p.y - b.y);
   const ownerOk = b.owner === null || b.owner === p.id;
@@ -891,28 +937,89 @@ function handleHumanKicks(s: SimState, input: InputFrame, dt: number): void {
     p.slideTimer <= 0 &&
     p.stumbleTimer <= 0 &&
     p.recoverTimer <= 0;
+  const setPieceHuman =
+    s.restart !== null &&
+    (s.restart.type === 'freekick' || s.restart.type === 'corner') &&
+    s.restart.team === 0 &&
+    s.restart.taker === p.id;
+  const shootEdge = input.shoot && !s.shootWasDown;
+  const bSpeed = Math.hypot(b.vx, b.vy);
+  const incoming = b.owner === null && bSpeed > 4 && d < 9 && d > 1.15;
+
+  // Одно касание: нажали пас/удар, пока мяч ещё летит после паса партнёра.
+  if (incoming) {
+    if (input.pass) {
+      s.oneTouch = 'pass';
+      s.oneTouchTimer = 0.95;
+    } else if (input.through) {
+      s.oneTouch = 'through';
+      s.oneTouchTimer = 0.95;
+    } else if (shootEdge) {
+      s.oneTouch = 'shoot';
+      s.oneTouchTimer = 0.95;
+    }
+  }
 
   if (!able) {
     if (s.charging) {
       s.charging = false;
       s.charge = 0;
     }
-    s.aimX = 0;
-    s.aimY = 0;
+    if (!setPieceHuman) {
+      s.aimX = 0;
+      s.aimY = 0;
+      s.aimSpin = 0;
+    }
+    s.shootWasDown = input.shoot;
     return;
+  }
+
+  // Исполняем буфер одно касание сразу, как только мяч в радиусе удара.
+  if (s.oneTouch) {
+    const ot = s.oneTouch;
+    s.oneTouch = null;
+    s.oneTouchTimer = 0;
+    s.charging = false;
+    s.charge = 0;
+    if (ot === 'pass') {
+      s.aimX = 0;
+      s.aimY = 0;
+      s.aimSpin = 0;
+      humanPass(s, p, input, false);
+      s.shootWasDown = input.shoot;
+      return;
+    }
+    if (ot === 'through') {
+      s.aimX = 0;
+      s.aimY = 0;
+      s.aimSpin = 0;
+      humanPass(s, p, input, true);
+      s.shootWasDown = input.shoot;
+      return;
+    }
+    if (ot === 'shoot') {
+      performShot(s, p, 0.45, input.moveX, input.moveY, true);
+      s.shootWasDown = input.shoot;
+      return;
+    }
+  }
+
+  // Прицел: при заряде удара и постоянно на штрафном/угловом.
+  if (input.shoot || setPieceHuman) {
+    const aim = computeShotAim(s, p, input.moveX, input.moveY);
+    s.aimX = aim.dx;
+    s.aimY = aim.dy;
+    s.aimSpin = setPieceHuman ? clamp(input.moveX, -1, 1) * 0.85 : 0;
   }
 
   if (input.shoot) {
     s.charging = true;
     s.charge = Math.min(1, s.charge + dt / SHOT_CHARGE_TIME);
-    const aim = computeShotAim(s, p, input.moveX, input.moveY);
-    s.aimX = aim.dx;
-    s.aimY = aim.dy;
   } else if (s.charging) {
     const charge = s.charge;
     s.charging = false;
     s.charge = 0;
-    performShot(s, p, charge, input.moveX, input.moveY);
+    performShot(s, p, charge, input.moveX, input.moveY, false);
   }
 
   if (input.pass) {
@@ -920,14 +1027,17 @@ function handleHumanKicks(s: SimState, input: InputFrame, dt: number): void {
     s.charge = 0;
     s.aimX = 0;
     s.aimY = 0;
+    s.aimSpin = 0;
     humanPass(s, p, input, false);
   } else if (input.through) {
     s.charging = false;
     s.charge = 0;
     s.aimX = 0;
     s.aimY = 0;
+    s.aimSpin = 0;
     humanPass(s, p, input, true);
   }
+  s.shootWasDown = input.shoot;
 }
 
 // ---------------------------------------------------------------------------
@@ -1202,34 +1312,45 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
       const sprint = p.stamina > 30;
       return moveToward(p, w.x, w.y, sprint, undefined, 0.1);
     }
-    // Атака без мяча: партнёры расходятся по ширине и глубине, не толпятся у мяча.
-    // Каждая роль держит свою зону, чтобы было с кем играть в стенку и на кого пасовать.
+    // Атака без мяча: партнёры постоянно открываются и предлагают варианты,
+    // даже если владелец мяча стоит. Один поддерживает сбоку/сзади (стенка),
+    // второй впереди на противоположной стороне, нападающие бегут в свободные зоны.
     let tx: number;
     let ty: number;
     const ballSideY = (bf.y - PITCH_CY) * 0.25;
+    const tm = s.elapsed;
     if (p.role === 'FWD') {
       if (p.slot === 6) {
-        // центральный нападающий — ближе к воротам и к центру
-        tx = clamp(bf.x + 12, 30, FIELD_W - 6.5);
-        ty = clamp(PITCH_CY + 1.5 + ballSideY, 8, FIELD_H - 8);
+        tx = clamp(bf.x + 12 + Math.cos(tm * 0.75 + p.id) * 1.6, 30, FIELD_W - 6.5);
+        ty = clamp(
+          PITCH_CY + Math.sin(tm * 0.8 + p.id * 1.1) * 3.4 + ballSideY,
+          8,
+          FIELD_H - 8,
+        );
       } else {
-        // широкий нападающий — открывается у бровки/полуфланга
-        tx = clamp(bf.x + 8, 26, FIELD_W - 9);
-        ty = clamp(10.5 + ballSideY, 5.5, FIELD_H - 5.5);
+        tx = clamp(bf.x + 8 + Math.sin(tm * 0.65 + p.id) * 1.3, 26, FIELD_W - 9);
+        ty = clamp(10.5 + Math.sin(tm * 0.7 + p.id) * 2.4 + ballSideY * 0.5, 5.5, FIELD_H - 5.5);
       }
     } else if (p.role === 'MID') {
       if (p.slot === 4) {
-        // атакующий полузащитник — впереди мяча, в свободной зоне
-        tx = clamp(bf.x + 2, 16, FIELD_W - 17);
-        ty = clamp(29 + ballSideY, 5, FIELD_H - 5);
+        // атакующий полузащитник — впереди и на противоположной от мяча стороне
+        tx = clamp(bf.x + 3 + Math.sin(tm * 0.6 + p.id) * 1.4, 16, FIELD_W - 16);
+        ty = clamp(
+          (bf.y < PITCH_CY ? bf.y + 9 : bf.y - 9) + Math.sin(tm * 0.8 + p.id) * 1.8,
+          6,
+          FIELD_H - 6,
+        );
       } else {
-        // опорный/бокс-ту-бокс — поддерживает атаку сзади-сбоку
-        tx = clamp(bf.x - 7, 10, 32);
-        ty = clamp(11.5 + ballSideY, 5, FIELD_H - 5);
+        // опорный — короткий вариант для стенки в 7-9 м сбоку/сзади от мяча
+        tx = clamp(bf.x - 5 + Math.sin(tm * 0.7 + p.id) * 1.1, 10, 36);
+        ty = clamp(
+          (bf.y < PITCH_CY ? bf.y + 8.5 : bf.y - 8.5) + Math.sin(tm * 0.85 + p.id) * 1.5,
+          6,
+          FIELD_H - 6,
+        );
       }
     } else {
-      // защитники — широко и глубоко, страхуют и предлагают перепас
-      tx = clamp(bf.x - 17, 7, 27);
+      tx = clamp(bf.x - 17 + Math.sin(tm * 0.45 + p.id) * 0.8, 7, 27);
       ty = clamp(SLOTS_222[p.slot].y + ballSideY * 0.8, 4.5, FIELD_H - 4.5);
     }
 
@@ -1667,7 +1788,7 @@ function updateBallControl(s: SimState, dt: number): void {
   let best: Player | null = null;
   let bestScore = Infinity;
   for (const p of s.players) {
-    if (p.role === 'GK') continue;
+    if (p.role === 'GK' || b.overWallTimer > 0) continue;
     if (
       p.kickCooldown > 0 ||
       p.stumbleTimer > 0 ||
@@ -1707,10 +1828,8 @@ function updateBallControl(s: SimState, dt: number): void {
   b.handChecked = false;
   b.lastTouchTeam = best.team;
   b.lastTouchPlayer = best.id;
-  if (s.passTarget === best.id || bSpeed > 8) {
-    s.passTarget = null;
-    s.passTimer = 0;
-  }
+  s.passTarget = null;
+  s.passTimer = 0;
 }
 
 function aiTakeRestart(s: SimState): void {
@@ -1761,6 +1880,7 @@ function aiTakeRestart(s: SimState): void {
           r.type === 'corner' ? 15.5 : 14.0,
           false,
         );
+        s.ball.overWallTimer = 0.45;
         ok = true;
       }
     } else {
@@ -2028,8 +2148,13 @@ function startRestart(
   b.ownerTime = 0;
   b.kickType = null;
   b.handChecked = false;
+  b.overWallTimer = 0;
   s.passTarget = null;
   s.passTimer = 0;
+  s.oneTouch = null;
+  s.oneTouchTimer = 0;
+  s.shootWasDown = false;
+  s.aimSpin = 0;
   s.charging = false;
   s.charge = 0;
   s.manualControlTimer = 0;
@@ -2072,6 +2197,9 @@ function scoreGoal(s: SimState, scoringTeam: Team): void {
   s.charge = 0;
   s.aimX = 0;
   s.aimY = 0;
+  s.aimSpin = 0;
+  s.oneTouch = null;
+  s.oneTouchTimer = 0;
   s.passTarget = null;
   s.passTimer = 0;
   s.restart = null;
@@ -2098,6 +2226,11 @@ function checkBounds(s: SimState): void {
   }
 
   if (b.y < 0 || b.y > FIELD_H) {
+    if (s.training) {
+      resetTrainingPositions(s);
+      s.events.push({ type: 'training_reset' });
+      return;
+    }
     const team: Team = b.lastTouchTeam === null ? 0 : b.lastTouchTeam === 0 ? 1 : 0;
     const x = clamp(b.x, 1.5, FIELD_W - 1.5);
     const y = b.y < 0 ? 0.25 : FIELD_H - 0.25;
@@ -2107,6 +2240,11 @@ function checkBounds(s: SimState): void {
   }
 
   if (b.x < 0 || b.x > FIELD_W) {
+    if (s.training) {
+      resetTrainingPositions(s);
+      s.events.push({ type: 'training_reset' });
+      return;
+    }
     const defending: Team = b.x < 0 ? 0 : 1;
     const attacking: Team = defending === 0 ? 1 : 0;
     if (b.lastTouchTeam === defending) {
@@ -2141,12 +2279,17 @@ function startSetPiece(
   b.ownerTime = 0;
   b.kickType = null;
   b.handChecked = false;
+  b.overWallTimer = 0;
   s.passTarget = null;
   s.passTimer = 0;
+  s.oneTouch = null;
+  s.oneTouchTimer = 0;
+  s.shootWasDown = false;
   s.charging = false;
   s.charge = 0;
   s.aimX = 0;
   s.aimY = 0;
+  s.aimSpin = 0;
   s.manualControlTimer = 0;
   if (s.training) s.trainingFreekickStarted = true;
 
@@ -2265,6 +2408,7 @@ function commitFoul(
 function checkHandball(s: SimState): boolean {
   const b = s.ball;
   if (b.owner !== null || b.kickType !== 'shot' || b.handChecked) return false;
+  if (b.overWallTimer > 0) return false;
   if (b.lastTouchTeam === null) return false;
   const speed = Math.hypot(b.vx, b.vy);
   if (speed < 12) return false;
@@ -2433,6 +2577,10 @@ function resetTrainingPositions(s: SimState): void {
   s.charge = 0;
   s.aimX = 0;
   s.aimY = 0;
+  s.aimSpin = 0;
+  s.oneTouch = null;
+  s.oneTouchTimer = 0;
+  s.shootWasDown = false;
   s.manualControlTimer = 0;
   s.switchCooldown = 0.5;
 
@@ -2560,6 +2708,11 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
     }
   }
   if (s.restart) s.restart.timer = Math.max(0, s.restart.timer - dt);
+  if (s.ball.overWallTimer > 0) s.ball.overWallTimer = Math.max(0, s.ball.overWallTimer - dt);
+  if (s.oneTouchTimer > 0) {
+    s.oneTouchTimer = Math.max(0, s.oneTouchTimer - dt);
+    if (s.oneTouchTimer <= 0) s.oneTouch = null;
+  }
 
   for (const p of s.players) {
     p.kickCooldown = Math.max(0, p.kickCooldown - dt);
@@ -2599,8 +2752,9 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
   const intents: MoveIntent[] = new Array(s.players.length);
   for (const p of s.players) {
     if (p.id === s.active) {
-      if (p.role === 'GK' && s.ball.owner === p.id) {
-        // вратарь с мячом в руках стоит на месте и ждёт пас/вынос
+      const setPieceTaker = s.restart !== null && (s.restart.type === 'freekick' || s.restart.type === 'corner') && s.restart.team === 0 && s.restart.taker === p.id;
+      if ((p.role === 'GK' && s.ball.owner === p.id) || setPieceTaker) {
+        // вратарь с мячом в руках / исполнитель стандарта стоят и целятся
         intents[p.id] = ZERO_INTENT;
       } else {
         let mx = input.moveX;
