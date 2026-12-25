@@ -1188,7 +1188,7 @@ kbd {
   display: grid;
   grid-template-columns: repeat(3, auto);
   grid-template-areas:
-    '. sprint through'
+    'run sprint through'
     'slide pass shoot';
   align-items: center;
   justify-items: center;
@@ -1236,6 +1236,10 @@ kbd {
   height: 78px;
   font-size: 13px;
   background: linear-gradient(135deg, var(--red-bright), #c81e2f);
+}
+
+.tbtn[data-action='run'] {
+  grid-area: run;
 }
 
 .tbtn[data-action='sprint'] {

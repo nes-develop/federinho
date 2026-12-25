@@ -862,6 +862,49 @@ describe('sim v0.2: фолы, стандарты, прицел и трениро
     expect(s.restart).toBeNull();
   });
 
+  it('забегание по O: партнёр делает рывок, пас на ход ищет его; пасовавший уходит в ширину', () => {
+    const s = startLive(401);
+    s.restart = null;
+    for (const p of s.players) {
+      if (p.id === s.active) continue;
+      p.x = p.team === 1 ? 55 : 12;
+      p.y = 5 + (p.id % 6) * 5;
+      p.vx = 0;
+      p.vy = 0;
+    }
+    const active = s.players[s.active];
+    active.x = 30;
+    active.y = 20;
+    active.dirX = 1;
+    active.dirY = 0;
+    s.players[5].x = 36;
+    s.players[5].y = 12;
+    s.players[4].x = 38;
+    s.players[4].y = 28;
+    s.ball.x = 30.8;
+    s.ball.y = 20;
+    s.ball.vx = 0;
+    s.ball.vy = 0;
+    s.ball.owner = active.id;
+    s.ball.ownerTime = 1;
+    step(s, { ...emptyInput(), run: true });
+    const runner = s.players.find((p) => p.team === 0 && p.runTimer > 0);
+    expect(runner).toBeTruthy();
+    expect(s.events.some((e) => e.type === 'run')).toBe(true);
+    expect(s.runCooldown).toBeGreaterThan(0);
+    step(s, { ...emptyInput(), through: true, moveX: 1 });
+    expect(s.passTarget).toBe(runner?.id);
+    expect(active.passSupportTimer).toBeGreaterThan(0);
+  });
+
+  it('тренировка: варианты точек штрафного различаются', () => {
+    const a = createTraining({ seed: 204 });
+    const b = createTraining({ seed: 204 });
+    startTrainingFreekick(a, 0);
+    startTrainingFreekick(b, 1);
+    expect(Math.hypot(a.ball.x - b.ball.x, a.ball.y - b.ball.y)).toBeGreaterThan(2);
+  });
+
   it('тренировка: штрафной со стенкой ставится по команде', () => {
     const s = createTraining({ seed: 202 });
     startTrainingFreekick(s);

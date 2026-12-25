@@ -555,6 +555,25 @@ export class Renderer {
     ctx.roundRect(-0.18, -0.24, 0.36, 0.26, 0.09);
     ctx.stroke();
 
+    // ворот и полосы на футболке
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(-0.2, -0.28, 0.055, 0.34);
+    ctx.fillRect(0.145, -0.28, 0.055, 0.34);
+    ctx.strokeStyle = kit.stroke;
+    ctx.lineWidth = 0.04;
+    ctx.beginPath();
+    ctx.moveTo(-0.1, -0.3);
+    ctx.lineTo(0, -0.17);
+    ctx.lineTo(0.1, -0.3);
+    ctx.stroke();
+    // боковые полосы шорт
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.fillRect(-0.245, 0.09, 0.045, 0.13);
+    ctx.fillRect(0.2, 0.09, 0.045, 0.13);
+    // шея
+    ctx.fillStyle = look.skin;
+    ctx.fillRect(-0.065, -0.39, 0.13, 0.12);
+
     // голова
     const headY = pose === 'dive' ? -0.58 : -0.53;
     ctx.fillStyle = look.skin;
@@ -587,6 +606,16 @@ export class Renderer {
       ctx.ellipse(0, headY - 0.1, 0.225, 0.16, 0, Math.PI, Math.PI * 2);
       ctx.fill();
       ctx.fillRect(-0.22, headY - 0.12, 0.44, 0.06);
+    }
+    // брови
+    ctx.strokeStyle = look.hair;
+    ctx.lineWidth = 0.032;
+    ctx.lineCap = 'round';
+    for (const sy of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(sy * 0.04, headY - 0.035);
+      ctx.lineTo(sy * 0.11, headY - 0.055);
+      ctx.stroke();
     }
     // глаза и рот
     ctx.fillStyle = 'rgba(20,25,32,0.9)';
@@ -649,6 +678,7 @@ export class Renderer {
       const flip = p.dirX < -0.12 ? -1 : 1;
       ctx.scale(flip, 1);
     }
+    ctx.scale(1.1, 1.1);
     this.drawChibiFigure(ctx, p, kit, look, speed, pose);
     ctx.restore();
 
@@ -663,8 +693,31 @@ export class Renderer {
     ctx.fillText(String(p.number), px, py - 0.075 + bob);
     ctx.restore();
 
+    // маркер забегания (кнопка O)
+    if (p.runTimer > 0) {
+      const rp = 0.03 * Math.sin(this.time * 8);
+      ctx.strokeStyle = '#7fe3ff';
+      ctx.lineWidth = 0.075;
+      ctx.setLineDash([0.22, 0.16]);
+      ctx.beginPath();
+      ctx.ellipse(px, py + 0.47, 0.5 + rp, 0.23 + rp * 0.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const cy = py - 0.82 + rp;
+      ctx.fillStyle = '#7fe3ff';
+      ctx.beginPath();
+      ctx.moveTo(px - 0.18, cy - 0.16);
+      ctx.lineTo(px, cy);
+      ctx.lineTo(px + 0.18, cy - 0.16);
+      ctx.lineTo(px + 0.18, cy - 0.3);
+      ctx.lineTo(px, cy - 0.14);
+      ctx.lineTo(px - 0.18, cy - 0.3);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     if (isActive) {
-      const tipY = py - 0.9;
+      const tipY = py - 0.98;
       const arrowBob = 0.06 * Math.sin(this.time * 5);
       ctx.fillStyle = c.activeRing;
       ctx.strokeStyle = 'rgba(10,20,30,0.55)';

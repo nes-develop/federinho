@@ -178,6 +178,10 @@ export interface Player {
   gkHoldTimer: number;
   diveTimer: number;
   diveDirY: number;
+  /** Активное забегание в свободную зону (сек). */
+  runTimer: number;
+  /** После паса игрок уходит в ширину, а не бежит за мячом (сек). */
+  passSupportTimer: number;
   gkApproaching: boolean;
   gkAttempted: boolean;
   gkReactTimer: number;
@@ -239,6 +243,7 @@ export type SimEvent =
   | { type: 'foul'; team: Team; victim: number; kind: FoulKind; x: number; y: number }
   | { type: 'setpiece'; piece: 'freekick' | 'corner'; team: Team; x: number; y: number }
   | { type: 'whistle' }
+  | { type: 'run'; team: Team; player: number }
   | { type: 'training_reset' }
   | { type: 'half_end'; half: 1 }
   | { type: 'match_end'; score: [number, number] }
@@ -283,6 +288,10 @@ export interface SimState {
   oneTouch: 'pass' | 'through' | 'shoot' | null;
   oneTouchTimer: number;
   shootWasDown: boolean;
+  /** Забегание: кулдаун и кто недавно отдал пас (для стенки). */
+  runCooldown: number;
+  lastPasserId: number | null;
+  lastPasserTimer: number;
 }
 
 export interface InputFrame {
@@ -301,6 +310,8 @@ export interface InputFrame {
   switch: boolean;
   /** Нажат в этом кадре (edge). Смена тактики. */
   tactic: boolean;
+  /** Нажат в этом кадре (edge). Забегание партнёра (O). */
+  run: boolean;
 }
 
 export function emptyInput(): InputFrame {
@@ -314,6 +325,7 @@ export function emptyInput(): InputFrame {
     slide: false,
     switch: false,
     tactic: false,
+    run: false,
   };
 }
 
@@ -411,6 +423,8 @@ function makePlayer(team: Team, slot: number, sl: Slot): Player {
     gkHoldTimer: 0,
     diveTimer: 0,
     diveDirY: 0,
+    runTimer: 0,
+    passSupportTimer: 0,
     gkApproaching: false,
     gkAttempted: false,
     gkReactTimer: 0,
@@ -482,6 +496,9 @@ export function createMatch(
     oneTouch: null,
     oneTouchTimer: 0,
     shootWasDown: false,
+    runCooldown: 0,
+    lastPasserId: null,
+    lastPasserTimer: 0,
   };
   setupKickoff(s, 0);
   return s;
@@ -503,6 +520,9 @@ function setupKickoff(s: SimState, kickoffTeam: Team): void {
   s.oneTouch = null;
   s.oneTouchTimer = 0;
   s.shootWasDown = false;
+  s.runCooldown = 0;
+  s.lastPasserId = null;
+  s.lastPasserTimer = 0;
 
   const b = s.ball;
   b.x = PITCH_CX;
@@ -539,6 +559,8 @@ function setupKickoff(s: SimState, kickoffTeam: Team): void {
     p.gkApproaching = false;
     p.gkAttempted = false;
     p.gkReactTimer = 0;
+    p.runTimer = 0;
+    p.passSupportTimer = 0;
     p.aiTimer = 0.1 + nextRand(s) * 0.12;
   }
 
@@ -696,6 +718,11 @@ function doPass(
   s.stats.passCount[passer.team]++;
   s.passTarget = mate.id;
   s.passTimer = clamp(d / speed + 0.8, 0.8, 2.1);
+  passer.passSupportTimer = 1.6;
+  if (passer.team === 0) {
+    s.lastPasserId = passer.id;
+    s.lastPasserTimer = 3.0;
+  }
   s.events.push({ type: 'pass', team: passer.team, player: passer.id, target: mate.id, through });
   if (passer.team === 0) {
     setActivePlayer(s, mate.id);
@@ -731,6 +758,7 @@ function humanPass(s: SimState, p: Player, input: InputFrame, through: boolean):
     const fwd = (m.x - p.x) * ad;
     if (through && fwd < 1.5 && d < 12) continue;
     let score = align * 1.6 - d * 0.028 + (m.role === 'FWD' ? 0.08 : 0);
+    if (m.runTimer > 0) score += through ? 1.4 : 0.35;
     if (through) {
       score += fwd * 0.035 + (m.role === 'FWD' ? 0.15 : 0) + 0.25;
     } else if (align < -0.15) {
@@ -753,8 +781,8 @@ function humanPass(s: SimState, p: Player, input: InputFrame, through: boolean):
   if (through) {
     const d = Math.hypot(best.x - p.x, best.y - p.y);
     const run = clamp(1.8 + d * 0.14, 2.5, 7.5);
-    tx = clamp(best.x + ad * run, 1.8, FIELD_W - 1.8);
-    ty = clamp(best.y + (PITCH_CY - best.y) * 0.08, 1, FIELD_H - 1);
+    tx = clamp(best.x + ad * run + best.vx * 0.3, 1.8, FIELD_W - 1.8);
+    ty = clamp(best.y + (PITCH_CY - best.y) * 0.08 + best.vy * 0.2, 1, FIELD_H - 1);
     doPass(s, p, best, tx, ty, 0.06, undefined, true);
     if (lofted) s.ball.overWallTimer = 0.42;
   } else {
@@ -1312,6 +1340,23 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
       const sprint = p.stamina > 30;
       return moveToward(p, w.x, w.y, sprint, undefined, 0.1);
     }
+    // Забегание по кнопке O: рывок в свободную зону впереди мяча.
+    if (p.runTimer > 0) {
+      const pf = framePos(team, p.x, p.y);
+      const tx = clamp(bf.x + 15, 26, FIELD_W - 6);
+      const ty = clamp(pf.y + (pf.y < PITCH_CY ? -2.5 : 2.5) + (bf.y - PITCH_CY) * 0.15, 6, FIELD_H - 6);
+      const w = worldPos(team, tx, ty);
+      return moveToward(p, w.x, w.y, true);
+    }
+    // После паса пасовавший уходит в ширину и открывается под обратный пас.
+    if (p.passSupportTimer > 0) {
+      const pf = framePos(team, p.x, p.y);
+      const side = pf.y >= bf.y ? 1 : -1;
+      const tx = clamp(pf.x + (bf.x < pf.x ? 3 : -3), 10, FIELD_W - 12);
+      const ty = clamp(bf.y + side * 10.5, 6, FIELD_H - 6);
+      const w = worldPos(team, tx, ty);
+      return moveToward(p, w.x, w.y, true);
+    }
     // Атака без мяча: партнёры постоянно открываются и предлагают варианты,
     // даже если владелец мяча стоит. Один поддерживает сбоку/сзади (стенка),
     // второй впереди на противоположной стороне, нападающие бегут в свободные зоны.
@@ -1823,6 +1868,7 @@ function updateBallControl(s: SimState, dt: number): void {
   }
 
   b.owner = best.id;
+  best.runTimer = 0;
   b.ownerTime = 0;
   b.kickType = null;
   b.handChecked = false;
@@ -2657,9 +2703,16 @@ export function createTraining(
 }
 
 /** Поставить штрафной у ворот для тренировки (вызывается из UI после задания «Удар»). */
-export function startTrainingFreekick(s: SimState): void {
+export function startTrainingFreekick(s: SimState, variant = 0): void {
   if (!s.training) return;
-  startSetPiece(s, 'freekick', 0, FIELD_W - 18, PITCH_CY);
+  const spots: [number, number][] = [
+    [FIELD_W - 18, PITCH_CY],
+    [FIELD_W - 21, PITCH_CY - 6],
+    [FIELD_W - 14, PITCH_CY + 5],
+    [FIELD_W - 20, PITCH_CY + 7],
+  ];
+  const [x, y] = spots[((variant % spots.length) + spots.length) % spots.length];
+  startSetPiece(s, 'freekick', 0, x, y);
 }
 
 function stepHalftime(s: SimState, dt: number): void {
@@ -2674,6 +2727,32 @@ function stepHalftime(s: SimState, dt: number): void {
 // ---------------------------------------------------------------------------
 // Главный шаг симуляции
 // ---------------------------------------------------------------------------
+
+function triggerRun(s: SimState): void {
+  if (s.phase !== 'playing' || s.restart || s.runCooldown > 0) return;
+  let cand: Player | null = null;
+  if (s.lastPasserId !== null && s.lastPasserTimer > 0) {
+    const lp = s.players[s.lastPasserId];
+    if (lp && lp.team === 0 && lp.role !== 'GK' && lp.id !== s.ball.owner) cand = lp;
+  }
+  if (!cand) {
+    let best = -Infinity;
+    const ad = attackDir(0);
+    for (const p of s.players) {
+      if (p.team !== 0 || p.role === 'GK' || p.id === s.active || p.id === s.ball.owner || p.runTimer > 0) continue;
+      const score = (p.x - s.ball.x) * ad * 0.2 - Math.abs(p.y - PITCH_CY) * 0.05 + (p.role === 'FWD' ? 1 : 0);
+      if (score > best) {
+        best = score;
+        cand = p;
+      }
+    }
+  }
+  if (!cand) return;
+  cand.runTimer = 1.8;
+  cand.passSupportTimer = 0;
+  s.runCooldown = 2.2;
+  s.events.push({ type: 'run', team: 0, player: cand.id });
+}
 
 export function step(s: SimState, input: InputFrame = emptyInput()): void {
   const dt = FIXED_DT;
@@ -2709,6 +2788,11 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
   }
   if (s.restart) s.restart.timer = Math.max(0, s.restart.timer - dt);
   if (s.ball.overWallTimer > 0) s.ball.overWallTimer = Math.max(0, s.ball.overWallTimer - dt);
+  if (s.runCooldown > 0) s.runCooldown = Math.max(0, s.runCooldown - dt);
+  if (s.lastPasserTimer > 0) {
+    s.lastPasserTimer = Math.max(0, s.lastPasserTimer - dt);
+    if (s.lastPasserTimer <= 0) s.lastPasserId = null;
+  }
   if (s.oneTouchTimer > 0) {
     s.oneTouchTimer = Math.max(0, s.oneTouchTimer - dt);
     if (s.oneTouchTimer <= 0) s.oneTouch = null;
@@ -2721,6 +2805,8 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
     p.diveTimer = Math.max(0, p.diveTimer - dt);
     if (p.gkReactTimer > 0) p.gkReactTimer = Math.max(0, p.gkReactTimer - dt);
     if (p.aiTimer > 0) p.aiTimer = Math.max(0, p.aiTimer - dt);
+    if (p.runTimer > 0) p.runTimer = Math.max(0, p.runTimer - dt);
+    if (p.passSupportTimer > 0) p.passSupportTimer = Math.max(0, p.passSupportTimer - dt);
     if (p.gkHoldTimer > 0) p.gkHoldTimer = Math.max(0, p.gkHoldTimer - dt);
     if (p.slideTimer > 0) {
       p.slideTimer -= dt;
@@ -2742,6 +2828,7 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
     s.events.push({ type: 'tactic', tactic: s.tactic });
   }
   if (input.switch) manualSwitch(s);
+  if (input.run) triggerRun(s);
 
   const active = s.players[s.active];
   const gkHolding = active.role === 'GK' && s.ball.owner === active.id;
