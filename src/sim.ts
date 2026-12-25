@@ -280,6 +280,8 @@ export interface SimState {
   /** Режим тренировки: без таймера и счёта, соперники-манекены. */
   training: boolean;
   trainingFreekickStarted: boolean;
+  /** Тренировка обороны: манекен с мячом активен и ведёт мяч. */
+  trainingDefenseActive: boolean;
   /** Направление прицела активного игрока (видно при заряде и на стандартах). */
   aimX: number;
   aimY: number;
@@ -498,6 +500,7 @@ export function createMatch(
     },
     training: false,
     trainingFreekickStarted: false,
+    trainingDefenseActive: false,
     aimX: 0,
     aimY: 0,
     aimSpin: 0,
@@ -1348,7 +1351,17 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
   const b = s.ball;
   const team = p.team;
 
-  if (s.training && p.team === 1 && p.role !== 'GK') return ZERO_INTENT;
+  if (s.training && p.team === 1 && p.role !== 'GK') {
+    if (!s.trainingDefenseActive) return ZERO_INTENT;
+    // Соперник в тренировке обороны ведёт мяч и петляет, пока его не отберут.
+    const pf = framePos(1, p.x, p.y);
+    const dirX = pf.x > FIELD_W - 12 ? -1 : 1;
+    const tx = clamp(pf.x + dirX * 8, 12, FIELD_W - 9);
+    const ty = clamp(PITCH_CY + Math.sin(s.elapsed * 1.15 + p.id) * 7.5, 6.5, FIELD_H - 6.5);
+    const w = worldPos(1, tx, ty);
+    if (b.owner === p.id || b.owner === null) return moveToward(p, w.x, w.y, false);
+    return ZERO_INTENT;
+  }
 
   if (s.restart) {
     if (s.restart.taker === p.id) {
@@ -1868,7 +1881,8 @@ function resolveCollisions(s: SimState): FoulInfo | null {
 
         const aHolding = a.role === 'GK' && b.owner === a.id;
         const cHolding = c.role === 'GK' && b.owner === c.id;
-        if (!aHolding && b.owner === a.id && b.ownerTime > 0.35) {
+        const canBodySteal = !(s.training && s.trainingDefenseActive);
+        if (canBodySteal && !aHolding && b.owner === a.id && b.ownerTime > 0.35) {
           b.owner = null;
           b.ownerTime = 0;
           b.kickType = null;
@@ -1878,7 +1892,7 @@ function resolveCollisions(s: SimState): FoulInfo | null {
           s.passTarget = null;
           s.passTimer = 0;
           a.kickCooldown = Math.max(a.kickCooldown, 0.25);
-        } else if (!cHolding && b.owner === c.id && b.ownerTime > 0.35) {
+        } else if (canBodySteal && !cHolding && b.owner === c.id && b.ownerTime > 0.35) {
           b.owner = null;
           b.ownerTime = 0;
           b.kickType = null;
@@ -1981,7 +1995,7 @@ function updateBallControl(s: SimState, dt: number): void {
   if (!best) return;
 
   // На тренировке «манекены»-соперники не забирают мяч, а отбивают его.
-  if (s.training && best.team === 1 && best.role !== 'GK') {
+  if (s.training && !s.trainingDefenseActive && best.team === 1 && best.role !== 'GK') {
     const bSpeedNow = Math.hypot(b.vx, b.vy);
     b.vx = -b.vx * 0.35 + (nextRand(s) * 2 - 1) * 3.5;
     b.vy = -b.vy * 0.35 + (nextRand(s) * 2 - 1) * 3.5;
@@ -2838,6 +2852,7 @@ export function createTraining(
   });
   s.training = true;
   s.trainingFreekickStarted = false;
+  s.trainingDefenseActive = false;
   s.halfTimeLeft = 9999;
   s.score = [0, 0];
   resetTrainingPositions(s);
@@ -2873,6 +2888,7 @@ export function startTrainingPenalty(s: SimState): void {
 /** Оборона в тренировке: неподвижный соперник с мячом, нужно отобрать. */
 export function startTrainingDefense(s: SimState): void {
   if (!s.training) return;
+  s.trainingDefenseActive = true;
   resetTrainingPositions(s);
   const dummy = s.players[TEAM_SIZE + 5];
   dummy.x = PITCH_CX + 3.2;
@@ -2919,16 +2935,24 @@ function attemptStandingTackle(s: SimState, p: Player): void {
   const dx = b.x - p.x;
   const dy = b.y - p.y;
   const d = Math.hypot(dx, dy);
-  if (d > 2.6 || d < 0.01) return;
+  if (d > 2.4 || d < 0.01) return;
   const nx = dx / d;
   const ny = dy / d;
   p.dirX = nx;
   p.dirY = ny;
+  if (d > 1.9) {
+    // Далеко: только короткий выпад в сторону мяча без штрафа и потери мяча.
+    p.vx += nx * 2.2;
+    p.vy += ny * 2.2;
+    p.tackleCooldown = 0.28;
+    p.stamina = Math.max(0, p.stamina - 2);
+    return;
+  }
   p.vx += nx * 2.4;
   p.vy += ny * 2.4;
   p.stamina = Math.max(0, p.stamina - 6);
   p.tackleCooldown = 0.85;
-  if (d <= 1.75) {
+  {
     const chance = clamp(
       0.64 + (p.stamina - owner.stamina) * 0.0015 + (s.training ? 0.2 : 0),
       0.35,

@@ -952,17 +952,22 @@ describe('sim v0.2: фолы, стандарты, прицел и трениро
     expect(t.ball.owner).toBe(dummy.id);
     expect(t.players[t.active].team).toBe(0);
     let tackled = false;
-    for (let i = 0; i < 200 && !tackled; i++) {
+    for (let i = 0; i < 400 && !tackled; i++) {
       const act = t.players[t.active];
-      const dist = Math.hypot(act.x - t.ball.x, act.y - t.ball.y);
+      const dx = t.ball.x - act.x;
+      const dy = t.ball.y - act.y;
+      const dist = Math.hypot(dx, dy) || 1;
       step(t, {
         ...emptyInput(),
-        moveX: dist > 1.25 ? 1 : 0,
+        moveX: dist > 1.15 ? dx / dist : 0,
+        moveY: dist > 1.15 ? dy / dist : 0,
+        sprint: dist > 2.2,
         shoot: i % 2 === 0,
       });
       if (t.events.some((e) => e.type === 'tackle' && e.team === 0 && e.won)) tackled = true;
     }
     expect(tackled).toBe(true);
+    expect(t.players[TEAM_SIZE + 5].x).toBeLessThan(PITCH_CX + 2.5);
   });
 
   it('тренировка: угловой и пенальти ставятся отдельно', () => {

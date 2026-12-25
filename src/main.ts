@@ -349,7 +349,7 @@ const trainingCompleteOverlay = $<HTMLElement>('#training-complete-overlay');
 const btnAbandon = $<HTMLButtonElement>('#btn-abandon');
 const touchShootBtn = document.querySelector<HTMLButtonElement>('.tbtn.shoot');
 
-type TrainingSection = 'attack' | 'setpieces' | 'defense';
+type TrainingSection = 'attack' | 'freekicks' | 'corner' | 'penalty' | 'defense';
 
 interface TrainingObjective {
   id: TrainingObjectiveId;
@@ -366,19 +366,29 @@ const TRAINING_SECTIONS: Record<TrainingSection, { title: string; objectives: Tr
       { id: 'goal', title: 'Удар: держи L и отпусти, чтобы забить' },
     ],
   },
-  setpieces: {
-    title: 'Стандарты',
+  freekicks: {
+    title: 'Штрафные',
     objectives: [
       { id: 'freekick', title: 'Штрафной 1 из 2: W/S — прицел, A/D — закрутка, держи L' },
       { id: 'freekick', title: 'Штрафной 2 из 2: забей с фланга' },
-      { id: 'corner', title: 'Угловой: разыграй и забей (до гола или 15 секунд)' },
-      { id: 'penalty', title: 'Пенальти: забей с 8 метров (вратарь, без стенки)' },
+    ],
+  },
+  corner: {
+    title: 'Угловой',
+    objectives: [
+      { id: 'corner', title: 'Угловой: разыграй и забей (K / I / L; до гола или 15 с)' },
+    ],
+  },
+  penalty: {
+    title: 'Пенальти',
+    objectives: [
+      { id: 'penalty', title: 'Пенальти: забей с 8 метров (W/S — угол, L — сила)' },
     ],
   },
   defense: {
     title: 'Оборона — отбор',
     objectives: [
-      { id: 'tackle', title: 'Отбор 1 из 2: подойди к сопернику с мячом и нажми L' },
+      { id: 'tackle', title: 'Отбор 1 из 2: догони соперника с мячом и нажми L' },
       { id: 'tackle', title: 'Отбор 2 из 2: отбери мяч ещё раз (L или подкат J)' },
     ],
   },
@@ -655,53 +665,31 @@ function startMatch(nickname: string): void {
 }
 
 function openTrainingMenu(): void {
+  const items: { id: TrainingSection; icon: string; title: string; desc: string }[] = [
+    { id: 'attack', icon: '⚽', title: 'Атака и пас', desc: 'Рывок, пас, пас вперёд, удар по воротам с вратарём.' },
+    { id: 'freekicks', icon: '🎯', title: 'Штрафные', desc: '2 штрафных с разных точек: прицел W/S, закрутка A/D, сила L. При промахе — новая точка.' },
+    { id: 'corner', icon: '🚩', title: 'Угловой', desc: 'Разыграй угловой и забей: прострел K, навес I, удар L. До гола или 15 секунд.' },
+    { id: 'penalty', icon: '🥅', title: 'Пенальти', desc: 'Удар с 8 метров без стенки: угол W/S, закрутка A/D, сила L.' },
+    { id: 'defense', icon: '🛡️', title: 'Оборона — отбор', desc: 'Соперник ведёт мяч — догони и отбери: L (или подкат J).' },
+  ];
   openModal(
     'Тренировка',
-    `
-      <p>Выбери раздел тренировки:</p>
-      <div class="cards">
-        <button class="mode-card active" id="train-attack">
-          <div class="mode-card-icon" aria-hidden="true">⚽</div>
-          <div class="mode-card-text">
-            <h3>Атака и пас</h3>
-            <p>Рывок, пас, пас вперёд, удар по воротам с вратарём.</p>
-          </div>
+    `<p>Выбери раздел тренировки:</p><div class="cards">${items
+      .map(
+        (it) => `<button class="mode-card active" data-train-section="${it.id}">
+          <div class="mode-card-icon" aria-hidden="true">${it.icon}</div>
+          <div class="mode-card-text"><h3>${it.title}</h3><p>${it.desc}</p></div>
           <span class="pill">Начать</span>
-        </button>
-        <button class="mode-card active" id="train-setpieces">
-          <div class="mode-card-icon" aria-hidden="true">🎯</div>
-          <div class="mode-card-text">
-            <h3>Стандарты</h3>
-            <p>2 штрафных, угловой (разыграй и забей) и пенальти с 8 м.</p>
-          </div>
-          <span class="pill">Начать</span>
-        </button>
-      </div>
-    `,
+        </button>`,
+      )
+      .join('')}</div>`,
   );
-  const spHtml = document.querySelector('#modal-body .cards');
-  spHtml?.insertAdjacentHTML(
-    'beforeend',
-    `<button class="mode-card active" id="train-defense">
-      <div class="mode-card-icon" aria-hidden="true">🛡️</div>
-      <div class="mode-card-text">
-        <h3>Оборона — отбор</h3>
-        <p>Научись отнимать мяч: подойди к сопернику и нажми L (или подкат J).</p>
-      </div>
-      <span class="pill">Начать</span>
-    </button>`,
-  );
-  document.getElementById('train-attack')?.addEventListener('click', () => {
-    closeModal();
-    startTraining('attack');
-  });
-  document.getElementById('train-setpieces')?.addEventListener('click', () => {
-    closeModal();
-    startTraining('setpieces');
-  });
-  document.getElementById('train-defense')?.addEventListener('click', () => {
-    closeModal();
-    startTraining('defense');
+  document.querySelectorAll<HTMLElement>('[data-train-section]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sec = btn.dataset.trainSection as TrainingSection;
+      closeModal();
+      startTraining(sec);
+    });
   });
 }
 
@@ -728,7 +716,7 @@ function startTraining(section: TrainingSection = 'attack'): void {
   trainingObjectiveIndex = 0;
   trainingSprintDist = 0;
   trainingLastPos = null;
-  pendingTrainingFreekick = section === 'setpieces';
+  pendingTrainingFreekick = section === 'freekicks' || section === 'corner' || section === 'penalty';
   pendingTrainingDefense = false;
   trainingFreekickAttempt = 0;
   trainingFreekickKicked = false;
