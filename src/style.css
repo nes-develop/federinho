@@ -648,6 +648,12 @@ input:focus-visible {
   letter-spacing: 0.04em;
 }
 
+.hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .pause-btn {
   pointer-events: auto;
   background: rgba(7, 16, 31, 0.82);
@@ -1424,4 +1430,14 @@ kbd {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+.sound-btn {
+  padding: 10px 11px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.sound-btn.muted {
+  opacity: 0.6;
 }
