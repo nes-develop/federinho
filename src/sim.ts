@@ -292,6 +292,11 @@ export interface SimState {
   runCooldown: number;
   lastPasserId: number | null;
   lastPasserTimer: number;
+  /** Прицел стандарта: точка в створе (мировая Y) и закрутка -1..1. */
+  setPieceAimY: number;
+  setPieceCurl: number;
+  /** O на стандарте: партнёры на 5 с подтягиваются к штрафной. */
+  attackPushTimer: number;
 }
 
 export interface InputFrame {
@@ -499,6 +504,9 @@ export function createMatch(
     runCooldown: 0,
     lastPasserId: null,
     lastPasserTimer: 0,
+    setPieceAimY: PITCH_CY,
+    setPieceCurl: 0,
+    attackPushTimer: 0,
   };
   setupKickoff(s, 0);
   return s;
@@ -523,6 +531,9 @@ function setupKickoff(s: SimState, kickoffTeam: Team): void {
   s.runCooldown = 0;
   s.lastPasserId = null;
   s.lastPasserTimer = 0;
+  s.attackPushTimer = 0;
+  s.setPieceCurl = 0;
+  s.setPieceAimY = PITCH_CY;
 
   const b = s.ball;
   b.x = PITCH_CX;
@@ -810,6 +821,21 @@ function computeShotAim(
     (b.owner === p.id || (s.restart !== null && s.restart.taker === p.id));
 
   if (humanKicker) {
+    const setPieceKick =
+      s.restart !== null && (s.restart.type === 'freekick' || s.restart.type === 'corner');
+    if (setPieceKick) {
+      // Точка прицела выбрана W/S; для закрутки слегка смещаем начальное направление,
+      // чтобы мяч по дуге пришёл именно в выбранную точку.
+      const ty = clamp(
+        s.setPieceAimY - s.setPieceCurl * 0.1 * Math.min(dGoal, 25),
+        PITCH_CY - GOAL_HALF + 0.2,
+        PITCH_CY + GOAL_HALF - 0.2,
+      );
+      const gx = goalX - b.x;
+      const gy = ty - b.y;
+      const gl = Math.hypot(gx, gy) || 1;
+      return { dx: gx / gl, dy: gy / gl };
+    }
     // Человек всегда бьёт в сторону ворот соперника: WASD двигает игрока,
     // но не сбивает прицел. Вверх/вниз — выбор точки в створе.
     const lat = Math.abs(aimY) < 0.15 ? 0 : clamp(aimY, -1, 1);
@@ -881,7 +907,7 @@ function performShot(
   const setPieceKick =
     s.restart !== null && (s.restart.type === 'freekick' || s.restart.type === 'corner');
   const human = p.id === s.active;
-  const curl = human && setPieceKick ? clamp(aimX, -1, 1) * 0.85 : 0;
+  const curl = human && setPieceKick ? s.setPieceCurl * 0.55 : 0;
   const spread = (0.02 + 0.085 * charge) * (p.stamina < 25 ? 1.35 : 1) * (oneTouch ? 1.9 : 1);
   const ang = (nextRand(s) * 2 - 1) * spread;
   const ca = Math.cos(ang);
@@ -1033,11 +1059,18 @@ function handleHumanKicks(s: SimState, input: InputFrame, dt: number): void {
   }
 
   // Прицел: при заряде удара и постоянно на штрафном/угловом.
+  if (setPieceHuman) {
+    // W/S плавно двигают точку в створе, A/D — закрутка (как в FC: сначала прицел, потом обводка).
+    const minY = PITCH_CY - (GOAL_HALF - 0.45);
+    const maxY = PITCH_CY + (GOAL_HALF - 0.45);
+    s.setPieceAimY = clamp(s.setPieceAimY + input.moveY * 4.2 * dt, minY, maxY);
+    s.setPieceCurl = clamp(s.setPieceCurl + input.moveX * 2.4 * dt, -1, 1);
+  }
   if (input.shoot || setPieceHuman) {
     const aim = computeShotAim(s, p, input.moveX, input.moveY);
     s.aimX = aim.dx;
     s.aimY = aim.dy;
-    s.aimSpin = setPieceHuman ? clamp(input.moveX, -1, 1) * 0.85 : 0;
+    s.aimSpin = setPieceHuman ? s.setPieceCurl : 0;
   }
 
   if (input.shoot) {
@@ -1301,6 +1334,28 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
       if (d < 0.12) return ZERO_INTENT;
       return makeIntent((bx - p.x) / d, (by - p.y) / d, d > 2.2);
     }
+    const r = s.restart;
+    if (
+      (r.type === 'freekick' || r.type === 'corner') &&
+      p.team === r.team &&
+      p.role !== 'GK' &&
+      s.attackPushTimer > 0
+    ) {
+      let tx: number;
+      let ty: number;
+      if (p.role === 'FWD') {
+        tx = clamp(FIELD_W - 8.5 + (p.slot === 5 ? -2.5 : 0), 30, FIELD_W - 6.5);
+        ty = clamp(PITCH_CY + (p.slot === 5 ? -3.4 : 2.8), 7, FIELD_H - 7);
+      } else if (p.role === 'MID') {
+        tx = clamp(FIELD_W - 19 + (p.slot === 3 ? -2 : 2), 20, FIELD_W - 13);
+        ty = clamp(PITCH_CY + (p.slot === 3 ? -5.5 : 5.5), 7, FIELD_H - 7);
+      } else {
+        tx = clamp(FIELD_W - 32, 10, 28);
+        ty = clamp(PITCH_CY + (p.slot === 1 ? -5 : 5), 8, FIELD_H - 8);
+      }
+      const w = worldPos(p.team, tx, ty);
+      return moveToward(p, w.x, w.y, true);
+    }
     return ZERO_INTENT;
   }
 
@@ -1314,6 +1369,31 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
 
   const owner = b.owner !== null ? s.players[b.owner] : null;
   const bf = framePos(team, b.x, b.y);
+
+  // Забегание по O работает и во время полёта паса (мяч без владельца).
+  const teamHasBall =
+    (owner !== null && owner.team === team) ||
+    (owner === null && s.passTimer > 0 && s.ball.lastTouchTeam === team);
+  if (p.runTimer > 0 && teamHasBall) {
+    const pf = framePos(team, p.x, p.y);
+    const tx = clamp(bf.x + 15, 26, FIELD_W - 6);
+    const ty = clamp(
+      pf.y + (pf.y < PITCH_CY ? -2.5 : 2.5) + (bf.y - PITCH_CY) * 0.15,
+      6,
+      FIELD_H - 6,
+    );
+    const w = worldPos(team, tx, ty);
+    return moveToward(p, w.x, w.y, true);
+  }
+  // Пасовавший уходит в ширину, даже пока мяч летит к партнёру (owner === null).
+  if (p.passSupportTimer > 0 && p.id !== b.owner) {
+    const pf = framePos(team, p.x, p.y);
+    const side = pf.y >= bf.y ? 1 : -1;
+    const tx = clamp(pf.x + (bf.x < pf.x ? 3 : -3), 10, FIELD_W - 12);
+    const ty = clamp(bf.y + side * 10.5, 6, FIELD_H - 6);
+    const w = worldPos(team, tx, ty);
+    return moveToward(p, w.x, w.y, true);
+  }
 
   if (owner && owner.team === team) {
     if (owner.id === p.id) {
@@ -1399,6 +1479,11 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
       ty = clamp(SLOTS_222[p.slot].y + ballSideY * 0.8, 4.5, FIELD_H - 4.5);
     }
 
+    if (s.attackPushTimer > 0) {
+      if (p.role === 'FWD') tx = clamp(Math.max(tx, FIELD_W - 8.5), 30, FIELD_W - 6.5);
+      else if (p.role === 'MID') tx = clamp(Math.max(tx, FIELD_W - 18), 18, FIELD_W - 12);
+      else tx = clamp(Math.max(tx, 26), 12, 32);
+    }
     // мягкое расталкивание от партнёров, чтобы не сбивались в кучу у мяча
     for (const m of s.players) {
       if (m.id === p.id || m.team !== team) continue;
@@ -2201,6 +2286,8 @@ function startRestart(
   s.oneTouchTimer = 0;
   s.shootWasDown = false;
   s.aimSpin = 0;
+  s.attackPushTimer = 0;
+  s.setPieceCurl = 0;
   s.charging = false;
   s.charge = 0;
   s.manualControlTimer = 0;
@@ -2350,6 +2437,11 @@ function startSetPiece(
   }
 
   const goalX = team === 0 ? FIELD_W : 0;
+  s.attackPushTimer = 0;
+  s.setPieceCurl = 0;
+  const oppGkForAim = s.players[(team === 0 ? 1 : 0) * TEAM_SIZE];
+  s.setPieceAimY =
+    PITCH_CY + (oppGkForAim.y > PITCH_CY ? -1 : 1) * (GOAL_HALF - 0.8);
   let takerIdx: number;
 
   if (type === 'freekick') {
@@ -2793,6 +2885,7 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
     s.lastPasserTimer = Math.max(0, s.lastPasserTimer - dt);
     if (s.lastPasserTimer <= 0) s.lastPasserId = null;
   }
+  if (s.attackPushTimer > 0) s.attackPushTimer = Math.max(0, s.attackPushTimer - dt);
   if (s.oneTouchTimer > 0) {
     s.oneTouchTimer = Math.max(0, s.oneTouchTimer - dt);
     if (s.oneTouchTimer <= 0) s.oneTouch = null;
@@ -2828,7 +2921,18 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
     s.events.push({ type: 'tactic', tactic: s.tactic });
   }
   if (input.switch) manualSwitch(s);
-  if (input.run) triggerRun(s);
+  if (input.run) {
+    if (
+      s.restart &&
+      (s.restart.type === 'freekick' || s.restart.type === 'corner') &&
+      s.restart.team === 0
+    ) {
+      s.attackPushTimer = 5.0;
+      s.events.push({ type: 'run', team: 0, player: s.active });
+    } else {
+      triggerRun(s);
+    }
+  }
 
   const active = s.players[s.active];
   const gkHolding = active.role === 'GK' && s.ball.owner === active.id;
