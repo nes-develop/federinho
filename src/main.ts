@@ -1,5 +1,6 @@
 import './style.css';
 import { InputController } from './input';
+import { sound } from './sound';
 import { Renderer, type RenderSnapshot } from './render';
 import { DEFAULT_STADIUM_ID, STADIUMS, type StadiumTheme } from './stadiums';
 import {
@@ -221,7 +222,10 @@ app.innerHTML = `
             <div class="score-team away">ИИ</div>
             <div class="score-meta"><span id="hud-half">1-й тайм</span> · <span id="hud-time">1:30</span></div>
           </div>
-          <button class="pause-btn" id="btn-pause" title="Пауза (Esc)">⏸ Пауза</button>
+          <div class="hud-actions">
+            <button class="pause-btn sound-btn" id="btn-sound" title="Звук" aria-label="Звук">🔊</button>
+            <button class="pause-btn" id="btn-pause" title="Пауза (Esc)">⏸ Пауза</button>
+          </div>
         </div>
         <div class="hud-bottom">
           <div class="hints-panel" id="hints-panel">
@@ -331,17 +335,37 @@ const trainingProgress = $<HTMLElement>('#training-progress');
 const trainingCompleteOverlay = $<HTMLElement>('#training-complete-overlay');
 const btnAbandon = $<HTMLButtonElement>('#btn-abandon');
 
-const TRAINING_OBJECTIVES: { id: TrainingObjectiveId; title: string }[] = [
-  { id: 'sprint', title: 'Рывок: пробеги 10 м с мячом, держа Shift' },
-  { id: 'pass', title: 'Пас партнёру: нажми K (или Space)' },
-  { id: 'through', title: 'Пас вперёд (на ход): нажми I' },
-  { id: 'goal', title: 'Удар: держи L и отпусти, чтобы забить' },
-  { id: 'freekick', title: 'Штрафной: забей со штрафного (держись L; при промахе — новая попытка)' },
-];
+type TrainingSection = 'attack' | 'setpieces';
+
+interface TrainingObjective {
+  id: TrainingObjectiveId;
+  title: string;
+}
+
+const TRAINING_SECTIONS: Record<TrainingSection, { title: string; objectives: TrainingObjective[] }> = {
+  attack: {
+    title: 'Атака и пас',
+    objectives: [
+      { id: 'sprint', title: 'Рывок: пробеги 10 м с мячом, держа Shift' },
+      { id: 'pass', title: 'Пас партнёру: нажми K (или Space)' },
+      { id: 'through', title: 'Пас вперёд (на ход): нажми I' },
+      { id: 'goal', title: 'Удар: держи L и отпусти, чтобы забить' },
+    ],
+  },
+  setpieces: {
+    title: 'Стандарты — штрафные',
+    objectives: [
+      { id: 'freekick', title: 'Штрафной 1 из 3: W/S — прицел, A/D — закрутка, держи L — сила' },
+      { id: 'freekick', title: 'Штрафной 2 из 3: забей с новой точки' },
+      { id: 'freekick', title: 'Штрафной 3 из 3: последний удар' },
+    ],
+  },
+};
 
 let trainingMode = false;
+let trainingSection: TrainingSection = 'attack';
+let trainingObjectives: TrainingObjective[] = TRAINING_SECTIONS.attack.objectives;
 let trainingObjectiveIndex = 0;
-let trainingDoneIds: TrainingObjectiveId[] = [];
 let trainingSprintDist = 0;
 let trainingLastPos: { x: number; y: number } | null = null;
 let pendingTrainingFreekick = false;
@@ -500,7 +524,7 @@ document.querySelectorAll<HTMLElement>('[data-stub]').forEach((btn) => {
   btn.addEventListener('click', () => openStub(btn.dataset.stub ?? ''));
 });
 $('#btn-play-ai').addEventListener('click', () => showScreen('name'));
-$('#btn-training').addEventListener('click', () => startTraining());
+$('#btn-training').addEventListener('click', () => openTrainingMenu());
 $('#btn-training-again').addEventListener('click', () => {
   trainingCompleteOverlay.classList.add('hidden');
   startTraining();
@@ -582,26 +606,64 @@ function startMatch(nickname: string): void {
   rafId = requestAnimationFrame(loop);
 }
 
-function renderTrainingPanel(): void {
-  const total = TRAINING_OBJECTIVES.length;
-  trainingProgress.textContent = `${trainingObjectiveIndex}/${total}`;
-  trainingList.innerHTML = TRAINING_OBJECTIVES.map((o, i) => {
-    const done = trainingDoneIds.includes(o.id);
-    const current = i === trainingObjectiveIndex;
-    const cls = done ? 'done' : current ? 'current' : 'todo';
-    const mark = done ? '✓' : current ? '▶' : '•';
-    return `<li class="${cls}"><span>${mark}</span><span>${escapeHtml(o.title)}</span></li>`;
-  }).join('');
+function openTrainingMenu(): void {
+  openModal(
+    'Тренировка',
+    `
+      <p>Выбери раздел тренировки:</p>
+      <div class="cards">
+        <button class="mode-card active" id="train-attack">
+          <div class="mode-card-icon" aria-hidden="true">⚽</div>
+          <div class="mode-card-text">
+            <h3>Атака и пас</h3>
+            <p>Рывок, пас, пас вперёд, удар по воротам с вратарём.</p>
+          </div>
+          <span class="pill">Начать</span>
+        </button>
+        <button class="mode-card active" id="train-setpieces">
+          <div class="mode-card-icon" aria-hidden="true">🎯</div>
+          <div class="mode-card-text">
+            <h3>Стандарты — штрафные</h3>
+            <p>Три штрафных: прицел W/S, закрутка A/D, сила L. При промахе — новая точка.</p>
+          </div>
+          <span class="pill">Начать</span>
+        </button>
+      </div>
+    `,
+  );
+  document.getElementById('train-attack')?.addEventListener('click', () => {
+    closeModal();
+    startTraining('attack');
+  });
+  document.getElementById('train-setpieces')?.addEventListener('click', () => {
+    closeModal();
+    startTraining('setpieces');
+  });
 }
 
-function startTraining(): void {
+function renderTrainingPanel(): void {
+  const total = trainingObjectives.length;
+  trainingProgress.textContent = `${TRAINING_SECTIONS[trainingSection].title} · ${trainingObjectiveIndex}/${total}`;
+  trainingList.innerHTML = trainingObjectives
+    .map((o, i) => {
+      const done = i < trainingObjectiveIndex;
+      const current = i === trainingObjectiveIndex;
+      const cls = done ? 'done' : current ? 'current' : 'todo';
+      const mark = done ? '✓' : current ? '▶' : '•';
+      return `<li class="${cls}"><span>${mark}</span><span>${escapeHtml(o.title)}</span></li>`;
+    })
+    .join('');
+}
+
+function startTraining(section: TrainingSection = 'attack'): void {
   trainingMode = true;
+  trainingSection = section;
+  trainingObjectives = TRAINING_SECTIONS[section].objectives;
   matchNickname = getNickname() ?? 'Игрок';
   trainingObjectiveIndex = 0;
-  trainingDoneIds = [];
   trainingSprintDist = 0;
   trainingLastPos = null;
-  pendingTrainingFreekick = false;
+  pendingTrainingFreekick = section === 'setpieces';
   trainingFreekickAttempt = 0;
   trainingFreekickKicked = false;
   trainingFreekickWait = 0;
@@ -614,7 +676,7 @@ function startTraining(): void {
   paused = false;
   accumulator = 0;
   prevSnap = null;
-  logEvent('training_start', { nickname: matchNickname });
+  logEvent('training_start', { nickname: matchNickname, section });
 
   matchScreen.classList.add('training-mode');
   trainingPanel.classList.remove('hidden');
@@ -642,19 +704,17 @@ function startTraining(): void {
 }
 
 function advanceTrainingObjective(id: TrainingObjectiveId): void {
-  if (!trainingMode || trainingObjectiveIndex >= TRAINING_OBJECTIVES.length) return;
-  const current = TRAINING_OBJECTIVES[trainingObjectiveIndex];
-  if (current.id !== id) return;
-  trainingDoneIds.push(id);
+  if (!trainingMode || trainingObjectiveIndex >= trainingObjectives.length) return;
+  const current = trainingObjectives[trainingObjectiveIndex];
+  if (!current || current.id !== id) return;
   trainingObjectiveIndex++;
   trainingSprintDist = 0;
   trainingLastPos = null;
+  if (id === 'freekick') trainingFreekickAttempt++;
   renderTrainingPanel();
-  if (id === 'goal') {
-    pendingTrainingFreekick = true;
-    trainingFreekickAttempt = 0;
-  }
-  if (trainingObjectiveIndex >= TRAINING_OBJECTIVES.length) {
+  const next = trainingObjectives[trainingObjectiveIndex];
+  if (next && next.id === 'freekick') pendingTrainingFreekick = true;
+  if (!next) {
     completeTraining();
   }
 }
@@ -673,7 +733,7 @@ function completeTraining(): void {
 
 function exitTrainingToMenu(): void {
   if (!sim) return;
-  logEvent('training_abandoned', { done: trainingDoneIds.length });
+  logEvent('training_abandoned', { done: trainingObjectiveIndex, section: trainingSection });
   paused = false;
   pauseOverlay.classList.add('hidden');
   trainingCompleteOverlay.classList.add('hidden');
@@ -705,7 +765,7 @@ function loop(now: number): void {
         startTrainingFreekick(sim, trainingFreekickAttempt);
       }
       const active = sim.players[sim.active];
-      const cur = TRAINING_OBJECTIVES[trainingObjectiveIndex];
+      const cur = trainingObjectives[trainingObjectiveIndex];
       if (cur && cur.id === 'freekick' && !pendingTrainingFreekick) {
         const isFreekickRestart =
           sim.restart !== null && sim.restart.type === 'freekick' && sim.restart.team === 0;
@@ -753,6 +813,16 @@ function handleSimEvents(): void {
   if (!sim) return;
   const events = sim.events.splice(0);
   for (const ev of events) {
+    if (ev.type === 'shot') sound.shot(ev.charge);
+    else if (ev.type === 'pass') sound.pass();
+    else if (ev.type === 'save') sound.save();
+    else if (ev.type === 'post') sound.post();
+    else if (ev.type === 'tackle') {
+      if (ev.won) sound.tackle();
+    } else if (ev.type === 'whistle' || ev.type === 'kickoff') sound.whistle(false);
+    else if (ev.type === 'goal') sound.goal();
+    else if (ev.type === 'half_end' || ev.type === 'match_end') sound.whistle(true);
+
     if (ev.type === 'goal') {
       logEvent('goal', {
         team: ev.team === 0 ? 'home' : 'away',
@@ -763,7 +833,7 @@ function handleSimEvents(): void {
         training: trainingMode,
       });
       if (trainingMode && ev.team === 0) {
-        const curId = TRAINING_OBJECTIVES[trainingObjectiveIndex]?.id;
+        const curId = trainingObjectives[trainingObjectiveIndex]?.id;
         if (curId === 'goal') advanceTrainingObjective('goal');
         else if (curId === 'freekick') advanceTrainingObjective('freekick');
       }
@@ -782,7 +852,7 @@ function handleSimEvents(): void {
     } else if (ev.type === 'training_reset') {
       if (
         trainingMode &&
-        TRAINING_OBJECTIVES[trainingObjectiveIndex]?.id === 'freekick' &&
+        trainingObjectives[trainingObjectiveIndex]?.id === 'freekick' &&
         !pendingTrainingFreekick
       ) {
         pendingTrainingFreekick = true;
@@ -895,7 +965,7 @@ function togglePause(force?: boolean): void {
     sim.charge = 0;
     input.setEnabled(false);
     pauseScoreLine.textContent = trainingMode
-      ? `Тренировка · задание ${Math.min(trainingObjectiveIndex + 1, TRAINING_OBJECTIVES.length)} из ${TRAINING_OBJECTIVES.length}`
+      ? `${TRAINING_SECTIONS[trainingSection].title} · задание ${Math.min(trainingObjectiveIndex + 1, trainingObjectives.length)} из ${trainingObjectives.length}`
       : `Счёт ${sim.score[0]} : ${sim.score[1]} · ${sim.half === 1 ? '1-й тайм' : '2-й тайм'}`;
     pauseOverlay.classList.remove('hidden');
     updateHud(sim);
@@ -912,6 +982,17 @@ input.onPausePressed(() => {
   if (screen === 'match') togglePause();
 });
 
+const btnSound = $<HTMLButtonElement>('#btn-sound');
+function updateSoundBtn(): void {
+  btnSound.textContent = sound.isEnabled ? '🔊' : '🔇';
+  btnSound.setAttribute('aria-pressed', sound.isEnabled ? 'true' : 'false');
+  btnSound.classList.toggle('muted', !sound.isEnabled);
+}
+updateSoundBtn();
+btnSound.addEventListener('click', () => {
+  sound.toggle();
+  updateSoundBtn();
+});
 $('#btn-pause').addEventListener('click', () => togglePause(true));
 $('#btn-resume').addEventListener('click', () => togglePause(false));
 $('#btn-tactic').addEventListener('click', () => {

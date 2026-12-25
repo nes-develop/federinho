@@ -2267,7 +2267,7 @@ function startRestart(
 ): void {
   let timer: number;
   if (type === 'kickoff') timer = team === 0 ? 2.8 : 0.75;
-  else timer = team === 0 ? 6.0 : 0.9;
+  else timer = team === 0 ? 10.0 : 0.9;
   s.restart = {
     type,
     team,
@@ -2508,7 +2508,7 @@ function startSetPiece(
     x,
     y,
     taker: takerIdx,
-    timer: team === 0 ? 5.0 : 0.95,
+    timer: team === 0 ? 12.0 : 0.95,
   };
   if (team === 0) {
     s.active = takerIdx;
