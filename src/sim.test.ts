@@ -14,11 +14,14 @@ import {
   TEAM_SIZE,
   abandonMatch,
   createMatch,
+  createTraining,
+  startTrainingFreekick,
   emptyInput,
   kickoffTakerIndex,
   step,
   type Difficulty,
   type InputFrame,
+  type Restart,
   type SimState,
 } from './sim';
 
@@ -597,5 +600,189 @@ describe('sim v0.1: таймы и завершение', () => {
     skipKickoff(s);
     expect(s.restart).toBeNull();
     expect(s.phase).toBe('playing');
+  });
+});
+
+describe('sim v0.2: фолы, стандарты, прицел и тренировка', () => {
+  it('мяч за лицевой от защищающихся — угловой с угла поля', () => {
+    const s = startLive(101);
+    s.ball.x = FIELD_W - 0.5;
+    s.ball.y = 5;
+    s.ball.vx = 12;
+    s.ball.vy = 0;
+    s.ball.owner = null;
+    s.ball.lastTouchTeam = 1;
+    let guard = 0;
+    while (s.phase !== 'setpiece' && guard++ < 60) step(s);
+    expect(s.phase).toBe('setpiece');
+    expect(s.restart?.type).toBe('corner');
+    expect(s.restart?.team).toBe(0);
+    expect(s.restart?.y).toBeLessThan(1);
+    expect(s.events.some((e) => e.type === 'setpiece' && e.piece === 'corner')).toBe(true);
+    seconds(s, 1.15);
+    expect(s.phase).toBe('playing');
+    expect(s.restart?.type).toBe('corner');
+    expect(s.active).toBe(s.restart?.taker);
+  });
+
+  it('промах подкатом — свисток, штрафной нашей команде со стенкой из 3 игроков', () => {
+    const s = startLive(102);
+    s.restart = null;
+    const active = s.players[s.active];
+    active.x = 30;
+    active.y = 20;
+    active.vx = 0;
+    active.vy = 0;
+    s.ball.x = 10;
+    s.ball.y = 10;
+    s.ball.vx = 0;
+    s.ball.vy = 0;
+    s.ball.owner = null;
+    for (const p of s.players) {
+      if (p.id === s.active || p.id === 0) continue;
+      p.x = 50;
+      p.y = 5 + (p.id % 5) * 6;
+      p.vx = 0;
+      p.vy = 0;
+    }
+    const slider = s.players[13];
+    slider.x = 31.0;
+    slider.y = 20;
+    slider.vx = -9;
+    slider.vy = 0;
+    slider.slideTimer = 0.4;
+    slider.slideDirX = -1;
+    slider.slideDirY = 0;
+    slider.slideWon = false;
+    slider.slideHit = false;
+    step(s);
+    const r = s.restart as Restart | null;
+    expect(s.phase).toBe('setpiece');
+    expect(r?.type).toBe('freekick');
+    expect(r?.team).toBe(0);
+    expect(s.events.some((e) => e.type === 'foul' && e.kind === 'slide' && e.team === 1)).toBe(
+      true,
+    );
+    const wall = s.players.filter((p) => {
+      if (p.team !== 1 || p.role === 'GK') return false;
+      const d = Math.hypot(p.x - s.ball.x, p.y - s.ball.y);
+      return d > 2.5 && d < 6.0 && Math.abs(p.y - PITCH_CY) < 2.5;
+    });
+    expect(wall.length).toBe(3);
+    seconds(s, 1.4);
+    const r2 = s.restart as Restart | null;
+    expect(s.phase).toBe('playing');
+    expect(r2?.type).toBe('freekick');
+    expect(s.active).toBe(r2?.taker);
+    // Игрок бьёт со штрафного с зарядом
+    advance(s, 30, { ...emptyInput(), shoot: true });
+    expect(s.charging).toBe(true);
+    step(s, emptyInput());
+    expect(s.stats.shots[0]).toBeGreaterThanOrEqual(1);
+    expect(s.restart).toBeNull();
+  });
+
+  it('игра рукой упрощённо: иногда фиксируется фол и штрафной', () => {
+    let found = false;
+    for (let seed = 1; seed <= 60 && !found; seed++) {
+      const s = startLive(seed);
+      for (const p of s.players) {
+        if (p.id === s.active || p.role === 'GK') continue;
+        p.x = 52;
+        p.y = 5 + (p.id % 6) * 5;
+        p.vx = 0;
+        p.vy = 0;
+      }
+      const def = s.players[8]; // полевой соперника
+      def.x = FIELD_W - 13.5;
+      def.y = PITCH_CY;
+      s.ball.x = FIELD_W - 14;
+      s.ball.y = PITCH_CY;
+      s.ball.vx = 18;
+      s.ball.vy = 0;
+      s.ball.owner = null;
+      s.ball.kickType = 'shot';
+      s.ball.handChecked = false;
+      s.ball.lastTouchTeam = 0;
+      s.ball.lastTouchPlayer = s.active;
+      step(s);
+      if (s.phase === 'setpiece' && s.restart?.type === 'freekick' && s.restart.team === 0) {
+        expect(s.events.some((e) => e.type === 'foul' && e.kind === 'handball')).toBe(true);
+        found = true;
+      }
+    }
+    expect(found).toBe(true);
+  });
+
+  it('прицел: удар без подправки целится в угол подальше от вратаря', () => {
+    const s = startLive(103);
+    const gk = s.players[TEAM_SIZE];
+    gk.x = FIELD_W - 1.0;
+    gk.y = PITCH_CY;
+    for (const p of s.players) {
+      if (p.team === 1 && p.role !== 'GK') {
+        p.x = FIELD_W + 16;
+        p.y = 8;
+      }
+    }
+    const active = s.players[s.active];
+    active.x = FIELD_W - 12;
+    active.y = PITCH_CY;
+    active.dirX = 1;
+    active.dirY = 0;
+    active.vx = 0;
+    active.vy = 0;
+    s.ball.x = active.x + 0.82;
+    s.ball.y = active.y;
+    s.ball.vx = 0;
+    s.ball.vy = 0;
+    s.ball.owner = active.id;
+    s.ball.ownerTime = 1;
+    advance(s, 20, { ...emptyInput(), shoot: true });
+    expect(s.charging).toBe(true);
+    expect(Math.abs(s.aimY)).toBeGreaterThan(0.1);
+    expect(s.aimX).toBeGreaterThan(0.5);
+    step(s, emptyInput());
+    expect(s.ball.vx).toBeGreaterThan(5);
+    expect(Math.abs(s.ball.vy)).toBeGreaterThan(1);
+  });
+
+  it('тренировка: мяч у игрока, часы стоят, соперники за полем; гол возвращает мяч', () => {
+    const s = createTraining({ seed: 201 });
+    expect(s.training).toBe(true);
+    expect(s.phase).toBe('playing');
+    expect(s.ball.owner).toBe(s.active);
+    expect(s.players[s.active].role).not.toBe('GK');
+    const t0 = s.halfTimeLeft;
+    advance(s, 60);
+    expect(s.halfTimeLeft).toBe(t0);
+    // забиваем гол — после празднования мяч снова у нашего игрока
+    s.ball.owner = null;
+    s.ball.x = FIELD_W - 0.1;
+    s.ball.y = PITCH_CY + 2.7;
+    s.ball.vx = 12;
+    s.ball.vy = 0;
+    s.ball.kickType = 'shot';
+    s.ball.lastTouchTeam = 0;
+    let guard = 0;
+    while (s.phase !== 'goal' && guard++ < 40) step(s);
+    expect(s.score[0]).toBe(1);
+    seconds(s, 1.3);
+    expect(s.phase).toBe('playing');
+    expect(s.ball.owner).toBe(s.active);
+    expect(s.score[0]).toBe(1);
+  });
+
+  it('тренировка: штрафной со стенкой ставится по команде', () => {
+    const s = createTraining({ seed: 202 });
+    startTrainingFreekick(s);
+    expect(s.phase).toBe('setpiece');
+    expect(s.restart?.type).toBe('freekick');
+    expect(s.restart?.team).toBe(0);
+    const wall = s.players.filter((p) => p.team === 1 && p.role !== 'GK' && p.x < FIELD_W);
+    expect(wall.length).toBe(3);
+    seconds(s, 1.5);
+    expect(s.phase).toBe('playing');
+    expect(s.active).toBe(s.restart?.taker);
   });
 });

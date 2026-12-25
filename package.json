@@ -1,8 +1,8 @@
 {
   "name": "federinho",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Federinho — детский онлайн-футбол. v0.1: первый матч против ИИ",
+  "description": "Federinho — детский онлайн-футбол. v0.2: фолы, стандарты, тренировка",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -9,9 +9,12 @@ import {
   TACTIC_NAMES,
   abandonMatch,
   createMatch,
+  createTraining,
+  startTrainingFreekick,
   step,
   type Difficulty,
   type SimState,
+  type TrainingObjectiveId,
 } from './sim';
 import {
   addMatch,
@@ -29,7 +32,7 @@ import {
 
 type ScreenName = 'menu' | 'modes' | 'name' | 'match' | 'result';
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 
 const STUBS: Record<string, { title: string; version: string; text: string }> = {
   player: {
@@ -82,7 +85,7 @@ const HELP_HTML = `
     <div class="help-row"><span>Тактика: прессинг / баланс / назад</span><b>T</b></div>
     <div class="help-row"><span>Пауза</span><b>Esc / P</b></div>
   </div>
-  <p>Матч 6+1 (шесть полевых и вратарь), два тайма по 90 секунд. Ауты ногой, офсайда нет. Чем дольше держишь удар — тем сильнее бьёт игрок, но тем меньше точность. Смена игрока автоматическая. Если наш вратарь поймал мяч, управление переходит к нему: отдай пас или выбей мяч ударом. На телефоне — экранный джойстик и кнопки.</p>
+  <p>Матч 6+1, два тайма по 90 секунд, ауты ногой, офсайда нет. Чем дольше держишь удар — тем сильнее бьёт игрок, но меньше точность; при заряде видна линия прицела, удар доводится в створ. Фолы (промах подкатом, силовое столкновение, игра рукой) → свисток, штрафной со стенкой ИИ; мяч за лицевой от защиты → угловой. Смена игрока автоматическая. Если наш вратарь поймал мяч — управление на нём: K — пас, L — вынос. На телефоне — экранный джойстик и кнопки.</p>
 `;
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -96,7 +99,7 @@ app.innerHTML = `
           <div class="logo-ball" aria-hidden="true">⚽</div>
           <h1>FEDERINHO</h1>
           <p class="tagline">детский онлайн-футбол</p>
-          <span class="version-badge">v0.1 · первый матч</span>
+          <span class="version-badge">v0.2 · стандарты и фолы</span>
         </div>
         <nav class="menu-list" aria-label="Главное меню">
           <button class="menu-btn primary" data-go="modes">
@@ -140,6 +143,14 @@ app.innerHTML = `
               <p>Один матч 6+1 на ВЭБ Арене. Два тайма по 90 секунд.</p>
             </div>
             <span class="pill">Играть</span>
+          </button>
+          <button class="mode-card active" id="btn-training">
+            <div class="mode-card-icon" aria-hidden="true">🎯</div>
+            <div class="mode-card-text">
+              <h3>Тренировка</h3>
+              <p>Короткий матч-тренировка: рывок, пас, пас вперёд, удар и штрафной.</p>
+            </div>
+            <span class="pill">Начать</span>
           </button>
           <button class="mode-card locked" data-stub="online">
             <div class="mode-card-icon" aria-hidden="true">🎮</div>
@@ -225,9 +236,23 @@ app.innerHTML = `
         </div>
       </div>
       <div class="restart-hint hidden" id="restart-hint"></div>
+      <div class="training-panel hidden" id="training-panel">
+        <div class="training-head"><span>Тренировка</span><span id="training-progress">0/5</span></div>
+        <ol id="training-list"></ol>
+      </div>
       <div class="banner hidden" id="banner">
         <div class="banner-main" id="banner-main"></div>
         <div class="banner-sub" id="banner-sub"></div>
+      </div>
+      <div class="overlay hidden" id="training-complete-overlay">
+        <div class="modal-card">
+          <h2>Тренировка пройдена!</h2>
+          <p class="page-sub">Ты освоил управление и забил со штрафного. Так держать!</p>
+          <div class="modal-actions vertical">
+            <button class="btn btn-primary" id="btn-training-again">Ещё раз</button>
+            <button class="btn" id="btn-training-menu">В меню</button>
+          </div>
+        </div>
       </div>
       <div class="overlay hidden" id="pause-overlay">
         <div class="modal-card pause-card">
@@ -297,6 +322,27 @@ const pauseOverlay = $<HTMLElement>('#pause-overlay');
 const pauseScoreLine = $<HTMLElement>('#pause-score-line');
 const touchControls = $<HTMLElement>('#touch-controls');
 const logCountEl = $<HTMLElement>('#log-count');
+const matchScreen = $<HTMLElement>('#screen-match');
+const trainingPanel = $<HTMLElement>('#training-panel');
+const trainingList = $<HTMLElement>('#training-list');
+const trainingProgress = $<HTMLElement>('#training-progress');
+const trainingCompleteOverlay = $<HTMLElement>('#training-complete-overlay');
+const btnAbandon = $<HTMLButtonElement>('#btn-abandon');
+
+const TRAINING_OBJECTIVES: { id: TrainingObjectiveId; title: string }[] = [
+  { id: 'sprint', title: 'Рывок: пробеги 10 м с мячом, держа Shift' },
+  { id: 'pass', title: 'Пас партнёру: нажми K (или Space)' },
+  { id: 'through', title: 'Пас вперёд (на ход): нажми I' },
+  { id: 'goal', title: 'Удар: держи L и отпусти, чтобы забить' },
+  { id: 'freekick', title: 'Штрафной: забей со штрафного (K / I / L)' },
+];
+
+let trainingMode = false;
+let trainingObjectiveIndex = 0;
+let trainingDoneIds: TrainingObjectiveId[] = [];
+let trainingSprintDist = 0;
+let trainingLastPos: { x: number; y: number } | null = null;
+let pendingTrainingFreekick = false;
 const difficultyHint = $<HTMLElement>('#difficulty-hint');
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('.seg-btn[data-difficulty]'),
@@ -382,6 +428,12 @@ function showScreen(next: ScreenName): void {
   document.querySelectorAll<HTMLElement>('.screen').forEach((el) => {
     el.classList.toggle('active', el.id === `screen-${next}`);
   });
+  if (next !== 'match') {
+    trainingMode = false;
+    matchScreen.classList.remove('training-mode');
+    trainingPanel.classList.add('hidden');
+    trainingCompleteOverlay.classList.add('hidden');
+  }
   if (next === 'menu') {
     logCountEl.textContent = String(getLogSummary().matches);
   }
@@ -443,6 +495,15 @@ document.querySelectorAll<HTMLElement>('[data-stub]').forEach((btn) => {
   btn.addEventListener('click', () => openStub(btn.dataset.stub ?? ''));
 });
 $('#btn-play-ai').addEventListener('click', () => showScreen('name'));
+$('#btn-training').addEventListener('click', () => startTraining());
+$('#btn-training-again').addEventListener('click', () => {
+  trainingCompleteOverlay.classList.add('hidden');
+  startTraining();
+});
+$('#btn-training-menu').addEventListener('click', () => {
+  trainingCompleteOverlay.classList.add('hidden');
+  showScreen('menu');
+});
 $('#btn-help').addEventListener('click', () => openModal('Как играть', HELP_HTML));
 $('#btn-log').addEventListener('click', () => {
   downloadLog();
@@ -471,6 +532,11 @@ nameForm.addEventListener('submit', (e) => {
 
 function startMatch(nickname: string): void {
   matchNickname = nickname;
+  trainingMode = false;
+  matchScreen.classList.remove('training-mode');
+  trainingPanel.classList.add('hidden');
+  trainingCompleteOverlay.classList.add('hidden');
+  btnAbandon.textContent = 'Завершить матч';
   sim = createMatch({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
     difficulty: selectedDifficulty,
@@ -511,6 +577,98 @@ function startMatch(nickname: string): void {
   rafId = requestAnimationFrame(loop);
 }
 
+function renderTrainingPanel(): void {
+  const total = TRAINING_OBJECTIVES.length;
+  trainingProgress.textContent = `${trainingObjectiveIndex}/${total}`;
+  trainingList.innerHTML = TRAINING_OBJECTIVES.map((o, i) => {
+    const done = trainingDoneIds.includes(o.id);
+    const current = i === trainingObjectiveIndex;
+    const cls = done ? 'done' : current ? 'current' : 'todo';
+    const mark = done ? '✓' : current ? '▶' : '•';
+    return `<li class="${cls}"><span>${mark}</span><span>${escapeHtml(o.title)}</span></li>`;
+  }).join('');
+}
+
+function startTraining(): void {
+  trainingMode = true;
+  matchNickname = getNickname() ?? 'Игрок';
+  trainingObjectiveIndex = 0;
+  trainingDoneIds = [];
+  trainingSprintDist = 0;
+  trainingLastPos = null;
+  pendingTrainingFreekick = false;
+  const s = createTraining({
+    seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
+  });
+  sim = s;
+  matchLogged = false;
+  abandonedFlag = false;
+  paused = false;
+  accumulator = 0;
+  prevSnap = null;
+  logEvent('training_start', { nickname: matchNickname });
+
+  matchScreen.classList.add('training-mode');
+  trainingPanel.classList.remove('hidden');
+  trainingCompleteOverlay.classList.add('hidden');
+  btnAbandon.textContent = 'Закончить тренировку';
+  renderTrainingPanel();
+  pauseOverlay.classList.add('hidden');
+  banner.classList.add('hidden');
+  restartHint.classList.add('hidden');
+
+  showScreen('match');
+  trainingMode = true;
+  matchScreen.classList.add('training-mode');
+  trainingPanel.classList.remove('hidden');
+  renderer = new Renderer(canvas, theme);
+  renderer.resize();
+  prevSnap = renderer.snapshot(s);
+  input.clear();
+  input.setEnabled(true);
+  updateHud(s);
+  updateOverlays(s);
+  lastFrame = performance.now();
+  if (rafId) cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(loop);
+}
+
+function advanceTrainingObjective(id: TrainingObjectiveId): void {
+  if (!trainingMode || trainingObjectiveIndex >= TRAINING_OBJECTIVES.length) return;
+  const current = TRAINING_OBJECTIVES[trainingObjectiveIndex];
+  if (current.id !== id) return;
+  trainingDoneIds.push(id);
+  trainingObjectiveIndex++;
+  trainingSprintDist = 0;
+  trainingLastPos = null;
+  renderTrainingPanel();
+  if (id === 'goal') pendingTrainingFreekick = true;
+  if (trainingObjectiveIndex >= TRAINING_OBJECTIVES.length) {
+    completeTraining();
+  }
+}
+
+function completeTraining(): void {
+  if (!sim) return;
+  matchLogged = true;
+  paused = true;
+  input.setEnabled(false);
+  logEvent('training_complete', {
+    nickname: matchNickname,
+    duration: Math.round(sim.elapsed * 10) / 10,
+  });
+  trainingCompleteOverlay.classList.remove('hidden');
+}
+
+function exitTrainingToMenu(): void {
+  if (!sim) return;
+  logEvent('training_abandoned', { done: trainingDoneIds.length });
+  paused = false;
+  pauseOverlay.classList.add('hidden');
+  trainingCompleteOverlay.classList.add('hidden');
+  showScreen('menu');
+}
+
 function loop(now: number): void {
   rafId = 0;
   if (screen !== 'match' || !sim || !renderer) return;
@@ -527,6 +685,28 @@ function loop(now: number): void {
       steps++;
       handleSimEvents();
       if (matchLogged) return;
+    }
+    if (trainingMode && sim.phase === 'playing') {
+      if (pendingTrainingFreekick) {
+        pendingTrainingFreekick = false;
+        startTrainingFreekick(sim);
+      }
+      const active = sim.players[sim.active];
+      const cur = TRAINING_OBJECTIVES[trainingObjectiveIndex];
+      if (cur && cur.id === 'sprint') {
+        if (active.sprinting && sim.ball.owner === active.id) {
+          if (trainingLastPos) {
+            trainingSprintDist += Math.hypot(
+              active.x - trainingLastPos.x,
+              active.y - trainingLastPos.y,
+            );
+          }
+        }
+        trainingLastPos = { x: active.x, y: active.y };
+        if (trainingSprintDist >= 10) advanceTrainingObjective('sprint');
+      } else {
+        trainingLastPos = null;
+      }
     }
     const alpha = Math.min(1, accumulator / FIXED_DT);
     renderer.render(sim, prevSnap, alpha);
@@ -550,6 +730,31 @@ function handleSimEvents(): void {
         minute: ev.minute,
         score_for: sim.score[0],
         score_against: sim.score[1],
+        training: trainingMode,
+      });
+      if (trainingMode && ev.team === 0) {
+        const curId = TRAINING_OBJECTIVES[trainingObjectiveIndex]?.id;
+        if (curId === 'goal') advanceTrainingObjective('goal');
+        else if (curId === 'freekick') advanceTrainingObjective('freekick');
+      }
+    } else if (ev.type === 'pass') {
+      if (trainingMode && ev.team === 0) {
+        advanceTrainingObjective(ev.through ? 'through' : 'pass');
+      }
+    } else if (ev.type === 'foul') {
+      logEvent('foul', {
+        team: ev.team === 0 ? 'home' : 'away',
+        victim: ev.victim,
+        kind: ev.kind,
+        x: Math.round(ev.x * 10) / 10,
+        y: Math.round(ev.y * 10) / 10,
+      });
+    } else if (ev.type === 'setpiece') {
+      logEvent('setpiece', {
+        piece: ev.piece,
+        team: ev.team === 0 ? 'home' : 'away',
+        x: Math.round(ev.x * 10) / 10,
+        y: Math.round(ev.y * 10) / 10,
       });
     } else if (ev.type === 'half_end') {
       logEvent('half_end', {
@@ -558,6 +763,7 @@ function handleSimEvents(): void {
         score_against: sim.score[1],
       });
     } else if (ev.type === 'match_end') {
+      if (trainingMode) return;
       finalizeMatch(abandonedFlag);
       return;
     }
@@ -650,7 +856,9 @@ function togglePause(force?: boolean): void {
     sim.charging = false;
     sim.charge = 0;
     input.setEnabled(false);
-    pauseScoreLine.textContent = `Счёт ${sim.score[0]} : ${sim.score[1]} · ${sim.half === 1 ? '1-й тайм' : '2-й тайм'}`;
+    pauseScoreLine.textContent = trainingMode
+      ? `Тренировка · задание ${Math.min(trainingObjectiveIndex + 1, TRAINING_OBJECTIVES.length)} из ${TRAINING_OBJECTIVES.length}`
+      : `Счёт ${sim.score[0]} : ${sim.score[1]} · ${sim.half === 1 ? '1-й тайм' : '2-й тайм'}`;
     pauseOverlay.classList.remove('hidden');
     updateHud(sim);
   } else {
@@ -673,6 +881,10 @@ $('#btn-tactic').addEventListener('click', () => {
 });
 $('#btn-abandon').addEventListener('click', () => {
   if (!sim || matchLogged) return;
+  if (trainingMode) {
+    exitTrainingToMenu();
+    return;
+  }
   abandonedFlag = true;
   sim.charging = false;
   sim.charge = 0;
@@ -707,10 +919,27 @@ function updateOverlays(s: SimState): void {
   } else if (s.phase === 'halftime') {
     main = 'Перерыв';
     sub = 'Скоро 2-й тайм';
+  } else if (s.phase === 'setpiece' && s.restart) {
+    const r = s.restart;
+    if (r.type === 'freekick') {
+      main = 'Штрафной';
+      sub = r.team === 0 ? 'Наш штрафной' : 'Штрафной соперника';
+    } else {
+      main = 'Угловой';
+      sub = r.team === 0 ? 'Наш угловой' : 'Угловой соперника';
+    }
   } else if (s.phase === 'goal' && s.lastGoal) {
     const g = s.lastGoal;
     main = g.team === 0 ? 'ГОЛ!' : 'ГОЛ ИИ';
-    sub = g.ownGoal ? 'Автогол' : g.team === 0 ? `Забивает ${matchNickname}` : 'Забивает ИИ';
+    sub = s.training
+      ? g.team === 0
+        ? 'Отличный удар!'
+        : 'Мяч в воротах'
+      : g.ownGoal
+        ? 'Автогол'
+        : g.team === 0
+          ? `Забивает ${matchNickname}`
+          : 'Забивает ИИ';
   } else {
     showBanner = false;
   }
@@ -731,6 +960,14 @@ function updateOverlays(s: SimState): void {
       hint = touch
         ? 'Аут ногой: подойди к мячу и нажми ПАС или УДАР'
         : 'Аут ногой: подойди к мячу и нажми K (пас) или зажми L (удар)';
+    } else if (r.type === 'freekick') {
+      hint = touch
+        ? 'Штрафной: ПАС, ВПЕРЁД или УДАР (держи)'
+        : 'Штрафной: K — пас, I — навес, зажми L — удар';
+    } else if (r.type === 'corner') {
+      hint = touch
+        ? 'Угловой: ПАС — прострел, ВПЕРЁД — навес, УДАР'
+        : 'Угловой: K — прострел, I — навес, зажми L — удар';
     } else {
       hint = touch ? 'Удар от ворот: нажми ПАС или УДАР' : 'Удар от ворот: K — пас, зажми L — удар';
     }

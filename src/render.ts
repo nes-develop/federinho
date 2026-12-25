@@ -72,6 +72,7 @@ export class Renderer {
   private lastNow = 0;
   private time = 0;
   private trail: { x: number; y: number }[] = [];
+  private appearances: { skin: string; hair: string; style: number }[] = [];
 
   constructor(canvas: HTMLCanvasElement, theme: StadiumTheme) {
     this.canvas = canvas;
@@ -80,6 +81,16 @@ export class Renderer {
     if (!ctx) throw new Error('Canvas 2D недоступен');
     this.ctx = ctx;
     this.generateCrowd();
+    const rnd = makeRng(909);
+    const skins = ['#f6d5b8', '#eac09c', '#d9a273', '#b97a4e', '#8d5a35', '#f1c8a5'];
+    const hairs = ['#2b1b12', '#4a2f1c', '#15161a', '#8a5a2b', '#d8b25a', '#5a3a22', '#b8b8b8'];
+    for (let i = 0; i < 16; i++) {
+      this.appearances.push({
+        skin: skins[Math.floor(rnd() * skins.length)],
+        hair: hairs[Math.floor(rnd() * hairs.length)],
+        style: Math.floor(rnd() * 3),
+      });
+    }
     this.resize();
   }
 
@@ -453,127 +464,164 @@ export class Renderer {
     const c = this.theme.colors;
     const kit = this.playerKit(p);
     const isActive = p.id === s.active;
+    const look = this.appearances[p.id] ?? { skin: '#eec39a', hair: '#3b2416', style: 0 };
+    const speed = Math.hypot(p.vx, p.vy);
 
     // мягкая объёмная тень
     ctx.fillStyle = 'rgba(0,0,0,0.32)';
     ctx.beginPath();
-    ctx.ellipse(px + 0.16, py + 0.22, PLAYER_RADIUS * 1.02, PLAYER_RADIUS * 0.74, 0, 0, Math.PI * 2);
+    ctx.ellipse(px + 0.16, py + 0.22, PLAYER_RADIUS * 1.12, PLAYER_RADIUS * 0.78, 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (isActive) {
       const pulse = 0.04 * Math.sin(this.time * 6);
       ctx.strokeStyle = c.activeRing;
-      ctx.lineWidth = 0.12;
+      ctx.lineWidth = 0.11;
       ctx.beginPath();
-      ctx.arc(px, py, PLAYER_RADIUS + 0.24 + pulse, 0, Math.PI * 2);
+      ctx.arc(px, py, PLAYER_RADIUS + 0.33 + pulse, 0, Math.PI * 2);
       ctx.stroke();
     }
+
+    let pose: 'run' | 'slide' | 'dive' = 'run';
+    if (p.role === 'GK' && p.diveTimer > 0) pose = 'dive';
+    else if (p.slideTimer > 0) pose = 'slide';
+
+    let facing = Math.atan2(p.dirY, p.dirX);
+    if (!Number.isFinite(facing) || (Math.abs(p.dirX) < 0.01 && Math.abs(p.dirY) < 0.01)) {
+      facing = p.team === 0 ? 0 : Math.PI;
+    }
+    if (pose === 'dive') facing = (p.diveDirY || 1) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+    if (pose === 'slide') facing = Math.atan2(p.slideDirY, p.slideDirX);
 
     ctx.save();
     ctx.translate(px, py);
+    ctx.rotate(facing);
 
-    const makeBodyGradient = (scale = 1): CanvasGradient => {
-      const g = ctx.createRadialGradient(
-        -0.18 * scale,
-        -0.2 * scale,
-        0.05,
-        0,
-        0,
-        PLAYER_RADIUS * 1.08 * scale,
-      );
-      g.addColorStop(0, mixColor(kit.fill, '#ffffff', 0.46));
-      g.addColorStop(0.5, kit.fill);
-      g.addColorStop(1, mixColor(kit.fill, '#000000', 0.38));
-      return g;
-    };
+    const shorts = mixColor(kit.stroke, '#ffffff', 0.14);
+    const sock = p.team === 0 ? '#f1f4f8' : '#e6edf3';
+    const bodyGrad = ctx.createRadialGradient(-0.14, -0.16, 0.03, 0, 0, 0.5);
+    bodyGrad.addColorStop(0, mixColor(kit.fill, '#ffffff', 0.44));
+    bodyGrad.addColorStop(0.55, kit.fill);
+    bodyGrad.addColorStop(1, mixColor(kit.fill, '#000000', 0.38));
 
-    if (p.slideTimer > 0) {
-      const ang = Math.atan2(p.slideDirY, p.slideDirX);
-      ctx.save();
-      ctx.rotate(ang);
-      ctx.fillStyle = makeBodyGradient(1.1);
-      ctx.strokeStyle = kit.stroke;
-      ctx.lineWidth = 0.11;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, PLAYER_RADIUS * 1.5, PLAYER_RADIUS * 0.85, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-      ctx.lineWidth = 0.08;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, PLAYER_RADIUS * 0.98, PLAYER_RADIUS * 0.42, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    } else if (p.role === 'GK' && p.diveTimer > 0) {
-      ctx.fillStyle = 'rgba(0,0,0,0.25)';
-      ctx.beginPath();
-      ctx.ellipse(0.1, p.diveDirY * 0.4, PLAYER_RADIUS * 0.9, PLAYER_RADIUS * 1.35, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = makeBodyGradient(1.05);
-      ctx.strokeStyle = kit.stroke;
-      ctx.lineWidth = 0.11;
-      ctx.beginPath();
-      ctx.ellipse(0, p.diveDirY * 0.3, PLAYER_RADIUS * 0.88, PLAYER_RADIUS * 1.16, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // перчатки вратаря
-      ctx.fillStyle = '#f6f8fb';
-      ctx.strokeStyle = 'rgba(20,30,40,0.5)';
-      ctx.lineWidth = 0.05;
-      for (const sx of [-0.55, 0.55]) {
+    const moving = clamp(speed / 5.5, 0, 1);
+    const phase = this.time * (7 + speed * 1.6) + p.id * 1.7;
+    const stride = pose === 'run' ? Math.sin(phase) * 0.16 * moving : 0;
+    const armSwing = pose === 'run' ? -Math.sin(phase) * 0.11 * moving : 0;
+
+    // ноги / бутсы
+    ctx.lineCap = 'round';
+    if (pose === 'slide' || pose === 'dive') {
+      ctx.strokeStyle = sock;
+      ctx.lineWidth = 0.12;
+      for (const sy of [-1, 1]) {
         ctx.beginPath();
-        ctx.arc(sx, -p.diveDirY * 0.45, 0.17, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(-0.16, sy * 0.14);
+        ctx.lineTo(-0.54, sy * (pose === 'slide' ? 0.22 : 0.14));
         ctx.stroke();
+        ctx.fillStyle = '#1c222b';
+        ctx.beginPath();
+        ctx.ellipse(-0.58, sy * (pose === 'slide' ? 0.22 : 0.14), 0.14, 0.09, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
     } else {
-      ctx.fillStyle = makeBodyGradient();
-      ctx.strokeStyle = kit.stroke;
-      ctx.lineWidth = 0.11;
-      ctx.beginPath();
-      ctx.arc(0, 0, PLAYER_RADIUS, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // кольцо на форме — добавляет объём
-      ctx.strokeStyle = 'rgba(255,255,255,0.24)';
-      ctx.lineWidth = 0.055;
-      ctx.beginPath();
-      ctx.arc(0, 0, PLAYER_RADIUS * 0.78, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // блик сверху-слева
-      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-      ctx.lineWidth = 0.07;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(0, 0, PLAYER_RADIUS * 0.72, Math.PI * 1.08, Math.PI * 1.42);
-      ctx.stroke();
-      ctx.lineCap = 'butt';
-
-      // бутсы, показывающие направление движения
-      const dirLen = Math.hypot(p.dirX, p.dirY);
-      if (dirLen > 0.01) {
-        ctx.save();
-        ctx.rotate(Math.atan2(p.dirY, p.dirX));
-        ctx.fillStyle = 'rgba(18, 24, 32, 0.72)';
-        for (const sy of [-0.21, 0.21]) {
-          ctx.beginPath();
-          ctx.ellipse(0.46, sy, 0.16, 0.11, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
+      for (const sy of [-1, 1]) {
+        const footX = -0.3 + stride * sy;
+        const footY = sy * 0.19;
+        ctx.strokeStyle = sock;
+        ctx.lineWidth = 0.12;
+        ctx.beginPath();
+        ctx.moveTo(-0.06, sy * 0.14);
+        ctx.lineTo(footX, footY);
+        ctx.stroke();
+        ctx.fillStyle = '#1c222b';
+        ctx.beginPath();
+        ctx.ellipse(footX - 0.08, footY, 0.15, 0.09, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
-    // номер с тенью
-    ctx.fillStyle = 'rgba(0,0,0,0.32)';
-    ctx.font = '800 0.58px "Arial", system-ui, sans-serif';
+    // руки (у вратаря — перчатки)
+    for (const sy of [-1, 1]) {
+      const hx = pose === 'dive' ? 0.72 : pose === 'slide' ? 0.34 : 0.16 + armSwing * sy;
+      const hy = sy * (pose === 'dive' ? 0.17 : pose === 'slide' ? 0.44 : 0.42);
+      ctx.strokeStyle = look.skin;
+      ctx.lineWidth = 0.11;
+      ctx.beginPath();
+      ctx.moveTo(0.02, sy * 0.24);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+      ctx.fillStyle = kit.fill;
+      ctx.beginPath();
+      ctx.arc(0.03, sy * 0.27, 0.115, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = p.role === 'GK' ? '#f7f9fc' : look.skin;
+      ctx.beginPath();
+      ctx.arc(hx, hy, p.role === 'GK' ? 0.095 : 0.075, 0, Math.PI * 2);
+      ctx.fill();
+      if (p.role === 'GK') {
+        ctx.strokeStyle = 'rgba(20,30,40,0.5)';
+        ctx.lineWidth = 0.03;
+        ctx.stroke();
+      }
+    }
+
+    // шорты и туловище (футболка)
+    ctx.fillStyle = shorts;
+    ctx.beginPath();
+    ctx.ellipse(-0.1, 0, 0.24, 0.26, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = kit.stroke;
+    ctx.lineWidth = 0.05;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 0.34, 0.29, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.26)';
+    ctx.lineWidth = 0.045;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 0.24, 0.19, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // голова, причёска, лицо
+    const headX = pose === 'dive' ? 0.55 : pose === 'slide' ? 0.45 : 0.27;
+    ctx.fillStyle = look.hair;
+    if (look.style === 2) {
+      ctx.beginPath();
+      ctx.ellipse(headX - 0.04, 0, 0.15, 0.17, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(headX - 0.03, 0, 0.2, 0.19, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (look.style === 1) {
+        ctx.beginPath();
+        ctx.ellipse(headX - 0.21, 0, 0.12, 0.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.fillStyle = look.skin;
+    ctx.beginPath();
+    ctx.arc(headX + 0.075, 0, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(20,24,30,0.8)';
+    for (const sy of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(headX + 0.17, sy * 0.055, 0.022, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // номер (всегда читаемый, поверх формы)
+    ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(p.number), 0.025, 0.065);
+    ctx.font = '800 0.42px "Arial", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillText(String(p.number), px + 0.025, py + 0.055);
     ctx.fillStyle = kit.number;
-    ctx.fillText(String(p.number), 0, 0.03);
+    ctx.fillText(String(p.number), px, py + 0.02);
     ctx.restore();
 
     // указатель активного игрока
@@ -583,7 +631,7 @@ export class Renderer {
       ctx.strokeStyle = 'rgba(10,20,30,0.55)';
       ctx.lineWidth = 0.05;
       const tipX = px;
-      const tipY = py - 0.95;
+      const tipY = py - 1.05;
       ctx.beginPath();
       ctx.moveTo(tipX - 0.24, tipY - 0.34 + bob);
       ctx.lineTo(tipX + 0.24, tipY - 0.34 + bob);
@@ -704,6 +752,7 @@ export class Renderer {
     // игроки
     for (let i = 0; i < s.players.length; i++) {
       const p = s.players[i];
+      if (s.training && p.team === 1 && p.role !== 'GK' && p.x > FIELD_W + 1) continue;
       const pr = prev?.players[i];
       let px = p.x;
       let py = p.y;
@@ -724,6 +773,53 @@ export class Renderer {
     ctx.ellipse(ballX + 0.14, ballY + 0.18, BALL_RADIUS, BALL_RADIUS * 0.8, 0, 0, Math.PI * 2);
     ctx.fill();
     this.drawBall(ctx, ballX, ballY, ballRot);
+
+    // Линия прицела при заряде удара и маркер в створе ворот
+    if (s.charging && (Math.abs(s.aimX) > 0.01 || Math.abs(s.aimY) > 0.01)) {
+      const activeP = s.players[s.active];
+      if (activeP) {
+        let adx = s.aimX;
+        let ady = s.aimY;
+        const al = Math.hypot(adx, ady) || 1;
+        adx /= al;
+        ady /= al;
+        const ad = activeP.team === 0 ? 1 : -1;
+        const goalX = activeP.team === 0 ? FIELD_W : 0;
+        let tipX = ballX + adx * 14;
+        let tipY = ballY + ady * 14;
+        let onGoal = false;
+        if (adx * ad > 0) {
+          const t = (goalX - ballX) / adx;
+          if (t > 0 && t < 36) {
+            const hy = ballY + ady * t;
+            if (Math.abs(hy - PITCH_CY) < GOAL_HALF + 1.0) {
+              tipX = goalX - ad * 0.2;
+              tipY = hy;
+              onGoal = true;
+            }
+          }
+        }
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,210,63,0.82)';
+        ctx.lineWidth = 0.085;
+        ctx.setLineDash([0.42, 0.28]);
+        ctx.beginPath();
+        ctx.moveTo(ballX, ballY);
+        ctx.lineTo(tipX, tipY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = onGoal ? '#ffd23f' : 'rgba(255,255,255,0.75)';
+        ctx.lineWidth = 0.09;
+        ctx.beginPath();
+        ctx.arc(tipX, tipY, onGoal ? 0.42 : 0.26, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = onGoal ? '#ffd23f' : 'rgba(255,255,255,0.8)';
+        ctx.beginPath();
+        ctx.arc(tipX, tipY, onGoal ? 0.13 : 0.09, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
