@@ -243,6 +243,7 @@ app.innerHTML = `
       <div class="restart-hint hidden" id="restart-hint"></div>
       <div class="training-panel hidden" id="training-panel">
         <div class="training-head"><span>Тренировка</span><span id="training-progress">0/5</span></div>
+        <div class="training-section" id="training-section-title"></div>
         <ol id="training-list"></ol>
       </div>
       <div class="banner hidden" id="banner">
@@ -332,6 +333,7 @@ const matchScreen = $<HTMLElement>('#screen-match');
 const trainingPanel = $<HTMLElement>('#training-panel');
 const trainingList = $<HTMLElement>('#training-list');
 const trainingProgress = $<HTMLElement>('#training-progress');
+const trainingSectionTitle = $<HTMLElement>('#training-section-title');
 const trainingCompleteOverlay = $<HTMLElement>('#training-complete-overlay');
 const btnAbandon = $<HTMLButtonElement>('#btn-abandon');
 
@@ -372,6 +374,7 @@ let pendingTrainingFreekick = false;
 let trainingFreekickAttempt = 0;
 let trainingFreekickKicked = false;
 let trainingFreekickWait = 0;
+let trainingFreekickWasShot = false;
 const difficultyHint = $<HTMLElement>('#difficulty-hint');
 const difficultyButtons = Array.from(
   document.querySelectorAll<HTMLButtonElement>('.seg-btn[data-difficulty]'),
@@ -643,7 +646,8 @@ function openTrainingMenu(): void {
 
 function renderTrainingPanel(): void {
   const total = trainingObjectives.length;
-  trainingProgress.textContent = `${TRAINING_SECTIONS[trainingSection].title} · ${trainingObjectiveIndex}/${total}`;
+  trainingProgress.textContent = `${trainingObjectiveIndex}/${total}`;
+  trainingSectionTitle.textContent = `${TRAINING_SECTIONS[trainingSection].title}: ${trainingObjectives[trainingObjectiveIndex]?.title ?? 'Готово!'}`;
   trainingList.innerHTML = trainingObjectives
     .map((o, i) => {
       const done = i < trainingObjectiveIndex;
@@ -667,6 +671,7 @@ function startTraining(section: TrainingSection = 'attack'): void {
   trainingFreekickAttempt = 0;
   trainingFreekickKicked = false;
   trainingFreekickWait = 0;
+  trainingFreekickWasShot = false;
   const s = createTraining({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
   });
@@ -710,7 +715,10 @@ function advanceTrainingObjective(id: TrainingObjectiveId): void {
   trainingObjectiveIndex++;
   trainingSprintDist = 0;
   trainingLastPos = null;
-  if (id === 'freekick') trainingFreekickAttempt++;
+  if (id === 'freekick') {
+    trainingFreekickAttempt++;
+    trainingFreekickWasShot = false;
+  }
   renderTrainingPanel();
   const next = trainingObjectives[trainingObjectiveIndex];
   if (next && next.id === 'freekick') pendingTrainingFreekick = true;
@@ -762,6 +770,7 @@ function loop(now: number): void {
         pendingTrainingFreekick = false;
         trainingFreekickKicked = false;
         trainingFreekickWait = 0;
+        trainingFreekickWasShot = false;
         startTrainingFreekick(sim, trainingFreekickAttempt);
       }
       const active = sim.players[sim.active];
@@ -777,9 +786,13 @@ function loop(now: number): void {
           trainingFreekickWait += dtReal;
           const owner = sim.ball.owner !== null ? sim.players[sim.ball.owner] : null;
           const gkCaught = !!owner && owner.team === 1 && owner.role === 'GK';
-          if (trainingFreekickWait > 2.8 || gkCaught) {
+          // Если со штрафного отдана передача — даём доиграть 15 секунд или до гола.
+          // Быстрый повтор только после прямого удара мимо/в вратаря.
+          const waitLimit = trainingFreekickWasShot ? 2.8 : 15.0;
+          if (trainingFreekickWait > waitLimit || (gkCaught && trainingFreekickWasShot)) {
             trainingFreekickAttempt++;
             pendingTrainingFreekick = true;
+            trainingFreekickWasShot = false;
           }
         }
       }
@@ -838,8 +851,21 @@ function handleSimEvents(): void {
         else if (curId === 'freekick') advanceTrainingObjective('freekick');
       }
     } else if (ev.type === 'pass') {
+      if (
+        trainingMode &&
+        trainingObjectives[trainingObjectiveIndex]?.id === 'freekick'
+      ) {
+        trainingFreekickWasShot = false;
+      }
       if (trainingMode && ev.team === 0) {
         advanceTrainingObjective(ev.through ? 'through' : 'pass');
+      }
+    } else if (ev.type === 'shot') {
+      if (
+        trainingMode &&
+        trainingObjectives[trainingObjectiveIndex]?.id === 'freekick'
+      ) {
+        trainingFreekickWasShot = true;
       }
     } else if (ev.type === 'foul') {
       logEvent('foul', {
