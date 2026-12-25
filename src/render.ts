@@ -989,8 +989,8 @@ export class Renderer {
         ctx.beginPath();
         ctx.moveTo(ballX, ballY);
         if (Math.abs(curl) > 0.05) {
-          const mx = (ballX + tipX) / 2 - (tipY - ballY) * curl * 0.4;
-          const my = (ballY + tipY) / 2 + (tipX - ballX) * curl * 0.4;
+          const mx = (ballX + tipX) / 2 - (tipY - ballY) * curl * 0.5;
+          const my = (ballY + tipY) / 2 + (tipX - ballX) * curl * 0.5;
           ctx.quadraticCurveTo(mx, my, tipX, tipY);
         } else {
           ctx.lineTo(tipX, tipY);

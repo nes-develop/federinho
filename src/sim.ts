@@ -295,6 +295,7 @@ export interface SimState {
   /** Прицел стандарта: точка в створе (мировая Y) и закрутка -1..1. */
   setPieceAimY: number;
   setPieceCurl: number;
+  setPieceMoveXPrev: number;
   /** O на стандарте: партнёры на 5 с подтягиваются к штрафной. */
   attackPushTimer: number;
 }
@@ -506,6 +507,7 @@ export function createMatch(
     lastPasserTimer: 0,
     setPieceAimY: PITCH_CY,
     setPieceCurl: 0,
+    setPieceMoveXPrev: 0,
     attackPushTimer: 0,
   };
   setupKickoff(s, 0);
@@ -533,6 +535,7 @@ function setupKickoff(s: SimState, kickoffTeam: Team): void {
   s.lastPasserTimer = 0;
   s.attackPushTimer = 0;
   s.setPieceCurl = 0;
+  s.setPieceMoveXPrev = 0;
   s.setPieceAimY = PITCH_CY;
 
   const b = s.ball;
@@ -827,7 +830,7 @@ function computeShotAim(
       // Точка прицела выбрана W/S; для закрутки слегка смещаем начальное направление,
       // чтобы мяч по дуге пришёл именно в выбранную точку.
       const ty = clamp(
-        s.setPieceAimY - s.setPieceCurl * 0.1 * Math.min(dGoal, 25),
+        s.setPieceAimY - s.setPieceCurl * 0.13 * Math.min(dGoal, 25),
         PITCH_CY - GOAL_HALF + 0.2,
         PITCH_CY + GOAL_HALF - 0.2,
       );
@@ -907,7 +910,7 @@ function performShot(
   const setPieceKick =
     s.restart !== null && (s.restart.type === 'freekick' || s.restart.type === 'corner');
   const human = p.id === s.active;
-  const curl = human && setPieceKick ? s.setPieceCurl * 0.55 : 0;
+  const curl = human && setPieceKick ? s.setPieceCurl * 0.95 : 0;
   const spread = (0.02 + 0.085 * charge) * (p.stamina < 25 ? 1.35 : 1) * (oneTouch ? 1.9 : 1);
   const ang = (nextRand(s) * 2 - 1) * spread;
   const ca = Math.cos(ang);
@@ -1064,7 +1067,15 @@ function handleHumanKicks(s: SimState, input: InputFrame, dt: number): void {
     const minY = PITCH_CY - (GOAL_HALF - 0.45);
     const maxY = PITCH_CY + (GOAL_HALF - 0.45);
     s.setPieceAimY = clamp(s.setPieceAimY + input.moveY * 4.2 * dt, minY, maxY);
-    s.setPieceCurl = clamp(s.setPieceCurl + input.moveX * 2.4 * dt, -1, 1);
+    const mx = clamp(input.moveX, -1, 1);
+    // Короткое нажатие A/D сразу даёт заметный шаг закрутки, удержание — докручивает.
+    if (Math.abs(mx) > 0.5 && Math.abs(s.setPieceMoveXPrev) < 0.5) {
+      s.setPieceCurl = clamp(s.setPieceCurl + Math.sign(mx) * 0.3, -1, 1);
+    }
+    if (Math.abs(mx) > 0.5) {
+      s.setPieceCurl = clamp(s.setPieceCurl + mx * 2.0 * dt, -1, 1);
+    }
+    s.setPieceMoveXPrev = mx;
   }
   if (input.shoot || setPieceHuman) {
     const aim = computeShotAim(s, p, input.moveX, input.moveY);
@@ -1802,25 +1813,21 @@ function resolveCollisions(s: SimState): FoulInfo | null {
 
         // Фол при силовом столкновении (спринт в соперника без игры в мяч).
         if (!foul && !s.training && a.role !== 'GK' && c.role !== 'GK' && closing > 3.0) {
-          const midX = (a.x + c.x) / 2;
-          const midY = (a.y + c.y) / 2;
-          const ballNear = Math.hypot(b.x - midX, b.y - midY) < 2.2;
+          // Фол только за силовой наскок на владеющего мячом (не за обычные стыки).
           if (
             aSprintingBefore &&
             !cSprintingBefore &&
             c.slideTimer <= 0 &&
-            aSpeedBefore > 6.0 &&
-            (b.owner === c.id || !ballNear) &&
-            b.owner !== a.id
+            aSpeedBefore > 6.4 &&
+            b.owner === c.id
           ) {
             foul = { kind: 'collision', offender: a.id, victim: c.id, x: c.x, y: c.y };
           } else if (
             cSprintingBefore &&
             !aSprintingBefore &&
             a.slideTimer <= 0 &&
-            cSpeedBefore > 6.0 &&
-            (b.owner === a.id || !ballNear) &&
-            b.owner !== c.id
+            cSpeedBefore > 6.4 &&
+            b.owner === a.id
           ) {
             foul = { kind: 'collision', offender: c.id, victim: a.id, x: a.x, y: a.y };
           }
@@ -2439,6 +2446,7 @@ function startSetPiece(
   const goalX = team === 0 ? FIELD_W : 0;
   s.attackPushTimer = 0;
   s.setPieceCurl = 0;
+  s.setPieceMoveXPrev = 0;
   const oppGkForAim = s.players[(team === 0 ? 1 : 0) * TEAM_SIZE];
   s.setPieceAimY =
     PITCH_CY + (oppGkForAim.y > PITCH_CY ? -1 : 1) * (GOAL_HALF - 0.8);
