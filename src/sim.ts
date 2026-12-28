@@ -14,6 +14,20 @@ export type FoulKind = 'slide' | 'collision' | 'handball';
 export type BallKickType = 'pass' | 'shot' | 'clear' | null;
 export type TrainingObjectiveId = 'sprint' | 'pass' | 'through' | 'cross' | 'goal' | 'freekick' | 'corner' | 'penalty' | 'tackle' | 'tackleSlide';
 export type Difficulty = 'easy' | 'medium' | 'hard';
+export type SchemeId = '2-2-2' | '1-3-2' | '3-1-2' | '2-1-3';
+
+export interface SchemeInfo {
+  id: SchemeId;
+  title: string;
+  desc: string;
+}
+
+export const SCHEME_LIST: SchemeInfo[] = [
+  { id: '2-2-2', title: '2-2-2 · Баланс', desc: '2 защитника, 2 полузащитника, 2 нападающих' },
+  { id: '1-3-2', title: '1-3-2 · Контроль центра', desc: '1 защитник, 3 полузащитника, 2 нападающих' },
+  { id: '3-1-2', title: '3-1-2 · Оборона и контратака', desc: '3 защитника, 1 полузащитник, 2 нападающих' },
+  { id: '2-1-3', title: '2-1-3 · Атака', desc: '2 защитника, 1 полузащитник, 3 нападающих' },
+];
 
 export const DIFFICULTY_NAMES: Record<Difficulty, string> = {
   easy: 'Лёгкий',
@@ -134,6 +148,38 @@ export const SLOTS_222: readonly Slot[] = [
   { role: 'FWD', number: 7, x: 27, y: 15.5 },
   { role: 'FWD', number: 9, x: 27, y: 24.5 },
 ];
+
+/** Все схемы 6+1. Последний слот (индекс 6) всегда нападающий — он разыгрывает кикофф. */
+export const FORMATIONS: Record<SchemeId, readonly Slot[]> = {
+  '2-2-2': SLOTS_222,
+  '1-3-2': [
+    { role: 'GK', number: 1, x: 3.2, y: 20 },
+    { role: 'DEF', number: 2, x: 12.5, y: 20 },
+    { role: 'MID', number: 4, x: 21, y: 9.5 },
+    { role: 'MID', number: 8, x: 21, y: 20 },
+    { role: 'MID', number: 10, x: 21, y: 30.5 },
+    { role: 'FWD', number: 7, x: 27.5, y: 14.5 },
+    { role: 'FWD', number: 9, x: 27.5, y: 25.5 },
+  ],
+  '3-1-2': [
+    { role: 'GK', number: 1, x: 3.2, y: 20 },
+    { role: 'DEF', number: 2, x: 12, y: 9.5 },
+    { role: 'DEF', number: 3, x: 12, y: 20 },
+    { role: 'DEF', number: 4, x: 12, y: 30.5 },
+    { role: 'MID', number: 8, x: 22, y: 20 },
+    { role: 'FWD', number: 7, x: 28, y: 14.5 },
+    { role: 'FWD', number: 9, x: 28, y: 25.5 },
+  ],
+  '2-1-3': [
+    { role: 'GK', number: 1, x: 3.2, y: 20 },
+    { role: 'DEF', number: 2, x: 12, y: 13.5 },
+    { role: 'DEF', number: 3, x: 12, y: 26.5 },
+    { role: 'MID', number: 8, x: 21.5, y: 20 },
+    { role: 'FWD', number: 7, x: 28, y: 9.5 },
+    { role: 'FWD', number: 10, x: 28, y: 20 },
+    { role: 'FWD', number: 9, x: 28, y: 30.5 },
+  ],
+};
 
 const ROLE_SPEED: Record<Role, number> = {
   GK: 4.6,
@@ -265,6 +311,7 @@ export interface SimState {
   phase: Phase;
   phaseTimer: number;
   difficulty: Difficulty;
+  scheme: SchemeId;
   players: Player[];
   ball: Ball;
   score: [number, number];
@@ -376,8 +423,8 @@ function nextRand(s: SimState): number {
   return ((x >>> 0) % 1000003) / 1000003;
 }
 
-function formationPos(team: Team, slot: number): { x: number; y: number } {
-  const sl = SLOTS_222[slot];
+function formationPos(team: Team, slot: number, scheme: SchemeId = '2-2-2'): { x: number; y: number } {
+  const sl = FORMATIONS[scheme][slot];
   return team === 0 ? { x: sl.x, y: sl.y } : { x: FIELD_W - sl.x, y: FIELD_H - sl.y };
 }
 
@@ -454,14 +501,15 @@ function makePlayer(team: Team, slot: number, sl: Slot): Player {
 }
 
 export function createMatch(
-  opts: { seed?: number; halfDuration?: number; difficulty?: Difficulty } = {},
+  opts: { seed?: number; halfDuration?: number; difficulty?: Difficulty; scheme?: SchemeId } = {},
 ): SimState {
   const seed = (opts.seed ?? 1234567) | 0;
   const difficulty = opts.difficulty ?? 'medium';
+  const scheme = opts.scheme ?? '2-2-2';
   const players: Player[] = [];
   for (const team of [0, 1] as Team[]) {
-    for (let slot = 0; slot < SLOTS_222.length; slot++) {
-      players.push(makePlayer(team, slot, SLOTS_222[slot]));
+    for (let slot = 0; slot < FORMATIONS[scheme].length; slot++) {
+      players.push(makePlayer(team, slot, FORMATIONS[scheme][slot]));
     }
   }
   const halfDuration = opts.halfDuration ?? HALF_DURATION;
@@ -475,6 +523,7 @@ export function createMatch(
     phase: 'kickoff',
     phaseTimer: KICKOFF_TIME,
     difficulty,
+    scheme,
     players,
     ball: {
       x: PITCH_CX,
@@ -572,7 +621,7 @@ function setupKickoff(s: SimState, kickoffTeam: Team): void {
   b.handChecked = false;
 
   for (const p of s.players) {
-    const pos = formationPos(p.team, p.slot);
+    const pos = formationPos(p.team, p.slot, s.scheme);
     p.x = pos.x;
     p.y = pos.y;
     p.vx = 0;
@@ -1508,6 +1557,7 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
 
   const owner = b.owner !== null ? s.players[b.owner] : null;
   const bf = framePos(team, b.x, b.y);
+  const sSlot = FORMATIONS[s.scheme][p.slot];
 
   // Забегание по O работает и во время полёта паса (мяч без владельца).
   const teamHasBall =
@@ -1540,7 +1590,7 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
   if (owner && owner.team === team) {
     if (owner.id === p.id) {
       let tx = FIELD_W - 7.5;
-      let ty = PITCH_CY + (p.slot === 5 ? -5 : p.slot === 6 ? 5 : p.slot % 2 === 0 ? 3 : -3);
+      let ty = PITCH_CY + clamp((sSlot.y - PITCH_CY) * 0.75, -6, 6);
       const pf = framePos(team, p.x, p.y);
       for (const o of s.players) {
         if (o.team === team) continue;
@@ -1586,39 +1636,39 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
     let ty: number;
     const ballSideY = (bf.y - PITCH_CY) * 0.25;
     const tm = s.elapsed;
+    const baseDy = sSlot.y - PITCH_CY;
+    const laneSign = baseDy < 0 ? -1 : 1;
     if (p.role === 'FWD') {
-      if (p.slot === 6) {
+      if (Math.abs(baseDy) < 4) {
+        // центральный нападающий
         tx = clamp(bf.x + 12 + Math.cos(tm * 0.75 + p.id) * 1.6, 30, FIELD_W - 6.5);
-        ty = clamp(
-          PITCH_CY + Math.sin(tm * 0.8 + p.id * 1.1) * 3.4 + ballSideY,
-          8,
-          FIELD_H - 8,
-        );
+        ty = clamp(PITCH_CY + Math.sin(tm * 0.8 + p.id * 1.1) * 3.4 + ballSideY, 8, FIELD_H - 8);
       } else {
+        // фланговый нападающий — держит свою бровку/полуфланг
         tx = clamp(bf.x + 8 + Math.sin(tm * 0.65 + p.id) * 1.3, 26, FIELD_W - 9);
-        ty = clamp(10.5 + Math.sin(tm * 0.7 + p.id) * 2.4 + ballSideY * 0.5, 5.5, FIELD_H - 5.5);
+        ty = clamp(
+          PITCH_CY + laneSign * 9.5 + Math.sin(tm * 0.7 + p.id) * 2.4 + ballSideY * 0.5,
+          5.5,
+          FIELD_H - 5.5,
+        );
       }
     } else if (p.role === 'MID') {
-      if (p.slot === 4) {
-        // атакующий полузащитник — впереди и на противоположной от мяча стороне
-        tx = clamp(bf.x + 3 + Math.sin(tm * 0.6 + p.id) * 1.4, 16, FIELD_W - 16);
-        ty = clamp(
-          (bf.y < PITCH_CY ? bf.y + 9 : bf.y - 9) + Math.sin(tm * 0.8 + p.id) * 1.8,
-          6,
-          FIELD_H - 6,
-        );
-      } else {
-        // опорный — короткий вариант для стенки в 7-9 м сбоку/сзади от мяча
+      if (Math.abs(baseDy) < 3.5) {
+        // центральный полузащитник — связующий
+        tx = clamp(bf.x + 1 + Math.sin(tm * 0.6 + p.id) * 1.2, 16, FIELD_W - 18);
+        ty = clamp(PITCH_CY + Math.sin(tm * 0.75 + p.id) * 3.2 + (bf.y - PITCH_CY) * 0.2, 9, FIELD_H - 9);
+      } else if (laneSign < 0) {
+        // левый/верхний полузащитник — поддержка сзади-сбоку (для стенки)
         tx = clamp(bf.x - 5 + Math.sin(tm * 0.7 + p.id) * 1.1, 10, 36);
-        ty = clamp(
-          (bf.y < PITCH_CY ? bf.y + 8.5 : bf.y - 8.5) + Math.sin(tm * 0.85 + p.id) * 1.5,
-          6,
-          FIELD_H - 6,
-        );
+        ty = clamp(PITCH_CY - 8.5 + Math.sin(tm * 0.85 + p.id) * 1.5 + (bf.y - PITCH_CY) * 0.15, 6, FIELD_H - 6);
+      } else {
+        // правый/нижний полузащитник — впереди, открывается под пас
+        tx = clamp(bf.x + 3 + Math.sin(tm * 0.6 + p.id) * 1.4, 16, FIELD_W - 16);
+        ty = clamp(PITCH_CY + 8.5 + Math.sin(tm * 0.8 + p.id) * 1.8 + (bf.y - PITCH_CY) * 0.15, 6, FIELD_H - 6);
       }
     } else {
       tx = clamp(bf.x - 17 + Math.sin(tm * 0.45 + p.id) * 0.8, 7, 27);
-      ty = clamp(SLOTS_222[p.slot].y + ballSideY * 0.8, 4.5, FIELD_H - 4.5);
+      ty = clamp(PITCH_CY + baseDy * 0.8 + ballSideY * 0.8, 4.5, FIELD_H - 4.5);
     }
 
     if (s.attackPushTimer > 0) {
@@ -1686,7 +1736,7 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
 
   // Оборонительная формация / зонная опека
   const shift = defenseLineShift(s, team);
-  const dSlot = SLOTS_222[p.slot];
+  const dSlot = FORMATIONS[s.scheme][p.slot];
   let tx: number;
   let ty: number;
   const ownHalf = bf.x < 30;
@@ -2893,7 +2943,7 @@ function resetTrainingPositions(s: SimState): void {
 
   for (const p of s.players) {
     if (p.team === 0) {
-      const pos = formationPos(0, p.slot);
+      const pos = formationPos(0, p.slot, s.scheme);
       p.x = pos.x;
       p.y = pos.y;
       p.vx = 0;

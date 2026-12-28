@@ -23,6 +23,8 @@ import {
   kickoffTakerIndex,
   step,
   type Difficulty,
+  FORMATIONS,
+  type SchemeId,
   type InputFrame,
   type Restart,
   type SimState,
@@ -1069,5 +1071,32 @@ describe('sim v0.2: фолы, стандарты, прицел и трениро
     step(d, { ...emptyInput(), slide: true });
     expect(act.slideTimer).toBeGreaterThan(0);
     expect(d.events.some((e) => e.type === 'pass' && e.cross === true)).toBe(false);
+  });
+
+  it('схемы 2-2-2 / 1-3-2 / 3-1-2 / 2-1-3: состав, роли и кикофф', () => {
+    const expected: Record<SchemeId, { DEF: number; MID: number; FWD: number }> = {
+      '2-2-2': { DEF: 2, MID: 2, FWD: 2 },
+      '1-3-2': { DEF: 1, MID: 3, FWD: 2 },
+      '3-1-2': { DEF: 3, MID: 1, FWD: 2 },
+      '2-1-3': { DEF: 2, MID: 1, FWD: 3 },
+    };
+    for (const id of Object.keys(expected) as SchemeId[]) {
+      const s = createMatch({ seed: 700, scheme: id });
+      expect(s.scheme).toBe(id);
+      expect(FORMATIONS[id]).toHaveLength(7);
+      expect(FORMATIONS[id][6].role).toBe('FWD');
+      for (const team of [0, 1] as const) {
+        const ps = s.players.filter((p) => p.team === team);
+        expect(ps).toHaveLength(7);
+        expect(ps.filter((p) => p.role === 'GK')).toHaveLength(1);
+        expect(ps.filter((p) => p.role === 'DEF')).toHaveLength(expected[id].DEF);
+        expect(ps.filter((p) => p.role === 'MID')).toHaveLength(expected[id].MID);
+        expect(ps.filter((p) => p.role === 'FWD')).toHaveLength(expected[id].FWD);
+      }
+      seconds(s, KICKOFF_TIME + 0.05);
+      expect(s.phase).toBe('playing');
+      expect(s.restart?.type).toBe('kickoff');
+      expect(s.restart?.taker).toBe(kickoffTakerIndex(0));
+    }
   });
 });
