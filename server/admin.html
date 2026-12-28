@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Federinho — админка</title>
+    <style>
+      :root { --bg:#07101f; --panel:#101f36; --line:rgba(255,255,255,.12); --text:#f3f7fb; --muted:#9fb3ca; --yellow:#ffd23f; --red:#e3263c; --green:#4ade80; }
+      * { box-sizing: border-box; }
+      body { margin:0; font-family:'Segoe UI', system-ui, -apple-system, Arial, sans-serif; background:radial-gradient(circle at 15% 10%, #241226, transparent 45%), radial-gradient(circle at 85% 90%, #0d3a2b, transparent 45%), var(--bg); color:var(--text); min-height:100vh; }
+      .wrap { max-width:1180px; margin:0 auto; padding:24px 18px 60px; }
+      h1 { margin:0; font-size:26px; letter-spacing:.02em; }
+      h1 span { color:var(--yellow); }
+      .muted { color:var(--muted); font-size:13px; }
+      .login-card { max-width:380px; margin:12vh auto 0; background:rgba(16,31,54,.92); border:1px solid var(--line); border-radius:22px; padding:26px; box-shadow:0 24px 60px rgba(0,0,0,.45); }
+      label { display:block; font-size:12px; color:var(--muted); margin:12px 0 5px; text-transform:uppercase; letter-spacing:.06em; }
+      input { width:100%; padding:12px 14px; border-radius:12px; border:1px solid rgba(255,255,255,.2); background:rgba(255,255,255,.07); color:#fff; font-size:16px; }
+      button { margin-top:16px; width:100%; padding:13px 18px; border-radius:12px; border:0; background:linear-gradient(135deg,#ff5340,#c81e2f); color:#fff; font-weight:800; font-size:15px; cursor:pointer; }
+      button.ghost { background:rgba(255,255,255,.08); border:1px solid var(--line); width:auto; margin:0; padding:9px 14px; font-size:13px; }
+      .err { color:#ff9a90; font-size:13px; min-height:18px; margin-top:10px; }
+      .hidden { display:none !important; }
+      .top { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:18px; flex-wrap:wrap; }
+      .top-actions { display:flex; align-items:center; gap:10px; }
+      .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:18px; }
+      .stat { background:rgba(16,31,54,.9); border:1px solid var(--line); border-radius:16px; padding:14px 16px; }
+      .stat b { display:block; font-size:30px; line-height:1.1; margin-top:4px; }
+      .stat small { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.07em; }
+      .grid { display:grid; grid-template-columns:1.25fr 1fr; gap:16px; align-items:start; }
+      @media (max-width: 900px) { .grid { grid-template-columns:1fr; } }
+      .panel { background:rgba(16,31,54,.9); border:1px solid var(--line); border-radius:18px; padding:16px; overflow:auto; }
+      .panel h2 { margin:0 0 10px; font-size:16px; }
+      table { width:100%; border-collapse:collapse; font-size:13px; }
+      th { text-align:left; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.06em; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+      td { padding:8px; border-bottom:1px solid rgba(255,255,255,.06); vertical-align:top; white-space:nowrap; }
+      tr:last-child td { border-bottom:0; }
+      .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:800; }
+      .win { background:rgba(74,222,128,.15); color:#74e39b; }
+      .loss { background:rgba(255,99,99,.15); color:#ff9a90; }
+      .draw { background:rgba(255,255,255,.1); color:#cfdcea; }
+      .nick { font-weight:700; }
+      .mono { font-family:ui-monospace, Menlo, monospace; font-size:12px; color:var(--muted); }
+      .tag { color:var(--yellow); font-size:11px; font-weight:700; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div id="loginView" class="login-card">
+        <h1>Federinho <span>· админка</span></h1>
+        <p class="muted">Только для администратора. Данные: игроки, матчи, события.</p>
+        <form id="loginForm">
+          <label for="login">Логин</label>
+          <input id="login" autocomplete="username" required />
+          <label for="password">Пароль</label>
+          <input id="password" type="password" autocomplete="current-password" required />
+          <button type="submit">Войти</button>
+          <div id="loginErr" class="err"></div>
+        </form>
+      </div>
+
+      <div id="dashView" class="hidden">
+        <div class="top">
+          <div>
+            <h1>Federinho <span>· админка</span></h1>
+            <div class="muted">Сводка по игрокам и матчам · <span id="who"></span></div>
+          </div>
+          <div class="top-actions">
+            <button class="ghost" id="refreshBtn">Обновить</button>
+            <button class="ghost" id="logoutBtn">Выйти</button>
+          </div>
+        </div>
+
+        <div class="cards">
+          <div class="stat"><small>Игроков всего</small><b id="tPlayers">—</b></div>
+          <div class="stat"><small>Активных за 24 ч</small><b id="tActive">—</b></div>
+          <div class="stat"><small>Матчей всего</small><b id="tMatches">—</b></div>
+          <div class="stat"><small>Матчей сегодня</small><b id="tToday">—</b></div>
+          <div class="stat"><small>Новых сегодня</small><b id="tPlayersToday">—</b></div>
+        </div>
+
+        <div class="grid">
+          <div>
+            <div class="panel" style="margin-bottom:16px">
+              <h2>Последние матчи</h2>
+              <table>
+                <thead><tr><th>Когда</th><th>Игрок</th><th>Счёт</th><th>Стадион</th><th>Схема</th><th>Сложн.</th><th>Время</th></tr></thead>
+                <tbody id="matchesBody"></tbody>
+              </table>
+            </div>
+            <div class="panel">
+              <h2>Последние события</h2>
+              <table>
+                <thead><tr><th>Когда</th><th>Игрок</th><th>Событие</th><th>Данные</th></tr></thead>
+                <tbody id="eventsBody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="panel">
+            <h2>Игроки (по deviceId)</h2>
+            <table>
+              <thead><tr><th>Ник</th><th>Матчей</th><th>Побед</th><th>Заходил</th></tr></thead>
+              <tbody id="playersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const fmtDate = (v) => {
+        const d = new Date(v);
+        if (Number.isNaN(d.getTime())) return '—';
+        const now = new Date();
+        const sameDay = d.toDateString() === now.toDateString();
+        const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        return sameDay ? `сегодня ${time}` : `${d.toLocaleDateString('ru-RU')} ${time}`;
+      };
+      const resultLabel = { win: 'победа', loss: 'поражение', draw: 'ничья' };
+      const stadiumNames = {
+        'veb-arena': 'ВЭБ Арена', 'gazprom-arena': 'Газпром Арена', 'lukoil-arena': 'Лукойл Арена',
+        'rzhd-arena': 'РЖД Арена', 'akbars-arena': 'Ак Барс Арена', 'dynamo-arena': 'Динамо'
+      };
+      const diffNames = { easy: 'лёгкий', medium: 'средний', hard: 'сложный' };
+
+      async function api(url, opts = {}) {
+        const res = await fetch(url, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Ошибка запроса');
+        return data;
+      }
+
+      function showLogin() {
+        $('loginView').classList.remove('hidden');
+        $('dashView').classList.add('hidden');
+      }
+      function showDash(login) {
+        $('loginView').classList.add('hidden');
+        $('dashView').classList.remove('hidden');
+        $('who').textContent = login;
+        loadSummary();
+      }
+
+      async function loadSummary() {
+        try {
+          const d = await api('/api/admin/summary');
+          const t = d.totals;
+          $('tPlayers').textContent = t.players;
+          $('tActive').textContent = t.active_24h;
+          $('tMatches').textContent = t.matches;
+          $('tToday').textContent = t.matches_today;
+          $('tPlayersToday').textContent = t.players_today;
+          $('matchesBody').innerHTML = d.matches.map((m) => `
+            <tr>
+              <td>${fmtDate(m.created_at)}</td>
+              <td class="nick">${escapeHtml(m.nickname)}</td>
+              <td>${m.score_for} : ${m.score_against} <span class="pill ${m.result}">${resultLabel[m.result] || m.result}</span>${m.completed ? '' : ' <span class="tag">досрочно</span>'}</td>
+              <td>${stadiumNames[m.stadium_id] || escapeHtml(m.stadium_id)}</td>
+              <td>${escapeHtml(m.formation)}</td>
+              <td>${diffNames[m.difficulty] || escapeHtml(m.difficulty)}</td>
+              <td>${Math.round(Number(m.duration))} с</td>
+            </tr>`).join('') || '<tr><td colspan="7" class="muted">Матчей пока нет</td></tr>';
+          $('playersBody').innerHTML = d.players.map((p) => `
+            <tr>
+              <td><span class="nick">${escapeHtml(p.nickname)}</span><div class="mono">${escapeHtml(p.device_id.slice(0, 13))}…</div></td>
+              <td>${p.matches}</td>
+              <td>${p.wins}</td>
+              <td>${fmtDate(p.last_seen)}</td>
+            </tr>`).join('') || '<tr><td colspan="4" class="muted">Игроков пока нет</td></tr>';
+          $('eventsBody').innerHTML = d.events.map((e) => `
+            <tr>
+              <td>${fmtDate(e.created_at)}</td>
+              <td>${escapeHtml(e.nickname || (e.player_id ? e.player_id.slice(0, 8) + '…' : '—'))}</td>
+              <td><span class="tag">${escapeHtml(e.type)}</span></td>
+              <td class="mono">${escapeHtml(JSON.stringify(e.payload)).slice(0, 90)}</td>
+            </tr>`).join('') || '<tr><td colspan="4" class="muted">Событий пока нет</td></tr>';
+        } catch (err) {
+          if (String(err.message).includes('unauthorized')) showLogin();
+        }
+      }
+
+      function escapeHtml(v) {
+        return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      }
+
+      $('loginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        $('loginErr').textContent = '';
+        try {
+          const data = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ login: $('login').value, password: $('password').value }) });
+          showDash(data.login);
+        } catch (err) {
+          $('loginErr').textContent = err.message;
+        }
+      });
+      $('logoutBtn').addEventListener('click', async () => {
+        await api('/api/admin/logout', { method: 'POST' }).catch(() => {});
+        showLogin();
+      });
+      $('refreshBtn').addEventListener('click', loadSummary);
+
+      (async () => {
+        try {
+          const me = await api('/api/admin/me');
+          showDash(me.login);
+        } catch {
+          showLogin();
+        }
+        setInterval(() => { if (!$('dashView').classList.contains('hidden')) loadSummary(); }, 30000);
+      })();
+    </script>
+  </body>
+</html>
