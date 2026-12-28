@@ -55,3 +55,13 @@ location = /maintenance.html { root /var/www/federinho; internal; }
 - `ADMIN_PASSWORD` в `.env` нужен только для первого запуска (создание админа). После этого строку можно удалить из `.env`.
 - Сменить пароль / создать админа: `npm run admin:pass -- admin 'новый-длинный-пароль'` (старые сессии сбрасываются).
 - На сервере `.env` с правами `600`, владелец — сервисный пользователь; в git не попадает.
+
+## Текущий деплой (сделано)
+
+- Сервер: Debian 12 (bookworm), IP `194.87.232.57`, пользователь `deploy` (sudo), вход по ключу `~/.ssh/federinho_deploy_auto` (без passphrase; ключ `federinho_deploy` — с passphrase, для ручного входа).
+- Установлено: Node.js 18, PostgreSQL 15 (БД `federinho`, пользователь `federinho`, экономные настройки), Nginx, rsync, curl; swap 1 ГБ; ufw (22/80/443).
+- Каталог: `/opt/federinho/{releases,shared,current}`; `.env` — `/opt/federinho/shared/.env` (600); systemd-сервис `federinho` (порт 5190, MemoryMax 220M); админ-пароль в БД хранится scrypt-хэшем, строка `ADMIN_PASSWORD` после первого запуска удалена из `.env`.
+- Nginx: статика из `current/public`, `/api/` и `/admin` → 127.0.0.1:5190; при наличии `/opt/federinho/shared/maintenance.on` отдаётся страница обслуживания (и 503 для `/api`).
+- Деплой: локально `./scripts/deploy.sh` — тесты → сборка клиента и серверного бандла (`esbuild`, без npm на сервере) → включение баннера → rsync релиза → переключение симлинка `current` и рестарт → проверка `/api/health` → снятие баннера. Старые релизы (до 5) чистятся.
+- Локальные данные доступа: `~/.federinho_vds_creds` (600) — URL админки, логин/пароль админа, пароль БД. В git не коммитится.
+- HTTPS/домен: пока нет домена — доступ по IP/http; при появлении домена добавить certbot + `COOKIE_SECURE=1`.

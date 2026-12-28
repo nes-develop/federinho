@@ -17,3 +17,5 @@ docs/screenshots/*.png
 
 # Пример окружения храним в git
 !.env.example
+
+dist-server

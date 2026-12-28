@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="refresh" content="10" />
+    <title>Federinho — обновляемся</title>
+    <style>
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: flex; align-items: center; justify-content: center; padding: 24px;
+        font-family: 'Segoe UI', system-ui, -apple-system, Arial, sans-serif;
+        color: #f3f7fb; text-align: center;
+        background: radial-gradient(circle at 15% 10%, rgba(214,31,60,.25), transparent 45%),
+                    radial-gradient(circle at 85% 90%, rgba(47,138,79,.3), transparent 48%),
+                    linear-gradient(160deg, #07101f 0%, #0d1f38 55%, #07101f 100%);
+      }
+      .ball { font-size: 56px; animation: bounce 1.4s ease-in-out infinite; }
+      @keyframes bounce { 0%,100% { transform: translateY(0) rotate(-6deg); } 50% { transform: translateY(-10px) rotate(6deg); } }
+      h1 { margin: 10px 0 6px; font-size: clamp(32px, 8vw, 52px); font-weight: 900; letter-spacing: .03em; }
+      p { margin: 0 0 6px; color: #b9c9db; font-size: 16px; }
+      .badge { display: inline-block; margin-top: 14px; padding: 6px 14px; border-radius: 999px; background: rgba(255,210,63,.14); border: 1px solid rgba(255,210,63,.4); color: #ffd23f; font-size: 13px; font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <div>
+      <div class="ball">⚽</div>
+      <h1>FEDERINHO</h1>
+      <p>Мы обновляем игру — вернёмся через минуту.</p>
+      <p>Страница сама перезагрузится, как только всё будет готово.</p>
+      <div class="badge">Идёт обновление · подожди чуть-чуть</div>
+    </div>
+  </body>
+</html>
