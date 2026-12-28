@@ -4,6 +4,7 @@ import { InputController } from './input';
 import { sound } from './sound';
 import { Renderer, type RenderSnapshot } from './render';
 import type { Penalty3DGame } from './penalty3d';
+import { RELEASE_NOTES } from './release-notes';
 import { DEFAULT_STADIUM_ID, STADIUMS, STADIUM_LIST, type StadiumTheme } from './stadiums';
 import {
   MAX_LEVEL,
@@ -153,6 +154,7 @@ app.innerHTML = `
         </nav>
         <footer class="menu-footer">
           <button class="link-btn" id="btn-help">Как играть</button>
+          <button class="link-btn" id="btn-whatsnew">Что нового</button>
           <button class="link-btn" id="btn-log">Лог матчей: <span id="log-count">0</span></button>
         </footer>
       </div>
@@ -933,6 +935,24 @@ $('#btn-training-menu').addEventListener('click', () => {
   showScreen('menu');
 });
 $('#btn-help').addEventListener('click', () => openModal('Как играть', HELP_HTML));
+
+const SEEN_RELEASE_KEY = 'federinho.seenRelease';
+function showReleaseNotes(): void {
+  const note = RELEASE_NOTES[0];
+  if (!note) return;
+  const items = note.items.map((it) => `<li>${escapeHtml(it)}</li>`).join('');
+  openModal(
+    note.title,
+    `<p class="page-sub">${escapeHtml(note.date)}</p><ul class="release-list">${items}</ul>`,
+  );
+  try {
+    localStorage.setItem(SEEN_RELEASE_KEY, note.version);
+  } catch {
+    // ignore
+  }
+  logEvent('release_notes_shown', { version: note.version });
+}
+$('#btn-whatsnew').addEventListener('click', showReleaseNotes);
 $('#btn-log').addEventListener('click', () => {
   downloadLog();
   logEvent('log_downloaded', { matches: getLogSummary().matches });
@@ -1684,6 +1704,17 @@ $('#btn-mobile-beta').addEventListener('click', () => showScreen('menu'));
 
 logEvent('session_start', { version: APP_VERSION });
 showScreen(isMobileDevice ? 'mobile' : 'menu');
+if (!isMobileDevice) {
+  try {
+    if (localStorage.getItem(SEEN_RELEASE_KEY) !== APP_VERSION) {
+      setTimeout(() => {
+        if (screen === 'menu' && modalOverlay.classList.contains('hidden')) showReleaseNotes();
+      }, 700);
+    }
+  } catch {
+    // ignore
+  }
+}
 void flushOutbox();
 setInterval(() => void flushOutbox(), 5000);
 window.addEventListener('online', () => void flushOutbox());

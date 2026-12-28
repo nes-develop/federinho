@@ -1984,3 +1984,18 @@ kbd {
   justify-content: center;
   row-gap: 6px;
 }
+
+.release-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #dbe7f4;
+}
+
+.release-list li::marker {
+  color: var(--yellow);
+}
