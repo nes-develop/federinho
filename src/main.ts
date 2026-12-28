@@ -89,12 +89,13 @@ const HELP_HTML = `
     <div class="help-row"><span>Пас вперёд (на ход)</span><b>I</b></div>
     <div class="help-row"><span>Удар с зарядом (держать) при владении</span><b>L</b></div>
     <div class="help-row"><span>Отбор при обороне (когда мяч у соперника)</span><b>L</b></div>
-    <div class="help-row"><span>Подкат / отбор</span><b>J</b></div>
+    <div class="help-row"><span>Подкат / отбор при обороне</span><b>J</b></div>
+    <div class="help-row"><span>Навес в штрафную при владении</span><b>J</b></div>
     <div class="help-row"><span>Забегание партнёра (стенка / пас на ход)</span><b>O</b></div>
     <div class="help-row"><span>Тактика: прессинг / баланс / назад</span><b>T</b></div>
     <div class="help-row"><span>Пауза</span><b>Esc / P</b></div>
   </div>
-  <p>Кнопка O — забегание: партнёр (или недавний пасовавший для стенки) делает рывок в свободную зону впереди; отдай ему пас на ход кнопкой I. Матч 6+1, два тайма по 90 секунд, ауты ногой, офсайда нет. Удар (держи L) всегда целится в ворота соперника: W/S — выбрать точку в створе (вверх/вниз), A/D двигают игрока и не сбивают прицел; линия прицела и маркер видны на поле. Если бьёшь без подправки — мяч летит в угол подальше от вратаря. Со штрафного и углового исполнитель стоит на месте: W/S — куда бить, A/D — закрутка (линия изгибается), держи L — сила; мяч со стандарта перелетает стенку. Пас и удар сходу: нажми K/I/L, пока мяч ещё летит к тебе после паса партнёра. Партнёры в атаке постоянно открываются. Фолы (промах подкатом, силовое столкновение, игра рукой) → свисток и штрафной со стенкой; мяч за лицевой от защиты → угловой. Смена игрока автоматическая, в том числе на того, кто реально принял мяч. Если наш вратарь поймал мяч — управление на нём: K пас, L вынос. В «Тренировке» мяч, ушедший в аут, возвращается тебе, а штрафной ставится заново.</p>
+  <p>Кнопка J — контекстная: при владении мячом это навес в штрафную на дальнюю штангу (мяч перелетает соперников, управление переходит на партнёра), при обороне — подкат. Кнопка O — забегание: партнёр (или недавний пасовавший для стенки) делает рывок в свободную зону впереди; отдай ему пас на ход кнопкой I. Матч 6+1, два тайма по 90 секунд, ауты ногой, офсайда нет. Удар (держи L) всегда целится в ворота соперника: W/S — выбрать точку в створе (вверх/вниз), A/D двигают игрока и не сбивают прицел; линия прицела и маркер видны на поле. Если бьёшь без подправки — мяч летит в угол подальше от вратаря. Со штрафного и углового исполнитель стоит на месте: W/S — куда бить, A/D — закрутка (линия изгибается), держи L — сила; мяч со стандарта перелетает стенку. Пас и удар сходу: нажми K/I/L, пока мяч ещё летит к тебе после паса партнёра. Партнёры в атаке постоянно открываются. Фолы (промах подкатом, силовое столкновение, игра рукой) → свисток и штрафной со стенкой; мяч за лицевой от защиты → угловой. Смена игрока автоматическая, в том числе на того, кто реально принял мяч. Если наш вратарь поймал мяч — управление на нём: K пас, L вынос. В «Тренировке» мяч, ушедший в аут, возвращается тебе, а штрафной ставится заново.</p>
 `;
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -243,7 +244,7 @@ app.innerHTML = `
           <div class="hints-panel" id="hints-panel">
             <div class="hint-row"><kbd>WASD</kbd> — движение · <kbd>Shift</kbd> — рывок</div>
             <div class="hint-row"><kbd>K</kbd> / <kbd>Space</kbd> — пас · <kbd>I</kbd> — пас вперёд</div>
-            <div class="hint-row"><kbd>L</kbd> — удар / отбор · <kbd>J</kbd> — подкат</div>
+            <div class="hint-row"><kbd>L</kbd> — удар / отбор · <kbd>J</kbd> — подкат / навес</div>
             <div class="hint-row"><kbd>O</kbd> — забегание партнёра · <kbd>T</kbd> — тактика</div>
           </div>
           <div class="bars">
@@ -349,6 +350,7 @@ const trainingSectionTitle = $<HTMLElement>('#training-section-title');
 const trainingCompleteOverlay = $<HTMLElement>('#training-complete-overlay');
 const btnAbandon = $<HTMLButtonElement>('#btn-abandon');
 const touchShootBtn = document.querySelector<HTMLButtonElement>('.tbtn.shoot');
+const touchSlideBtn = document.querySelector<HTMLButtonElement>('.tbtn.slide');
 
 type TrainingSection = 'attack' | 'freekicks' | 'corner' | 'penalty' | 'defense';
 
@@ -364,6 +366,7 @@ const TRAINING_SECTIONS: Record<TrainingSection, { title: string; objectives: Tr
       { id: 'sprint', title: 'Рывок: пробеги 10 м с мячом, держа Shift' },
       { id: 'pass', title: 'Пас партнёру: нажми K (или Space)' },
       { id: 'through', title: 'Пас вперёд (на ход): нажми I' },
+      { id: 'cross', title: 'Навес в штрафную: нажми J при владении мячом' },
       { id: 'goal', title: 'Удар: держи L и отпусти, чтобы забить' },
     ],
   },
@@ -669,7 +672,7 @@ function startMatch(nickname: string): void {
 
 function openTrainingMenu(): void {
   const items: { id: TrainingSection; icon: string; title: string; desc: string }[] = [
-    { id: 'attack', icon: '⚽', title: 'Атака и пас', desc: 'Рывок, пас, пас вперёд, удар по воротам с вратарём.' },
+    { id: 'attack', icon: '⚽', title: 'Атака и пас', desc: 'Рывок, пас, пас вперёд, навес J и удар по воротам с вратарём.' },
     { id: 'freekicks', icon: '🎯', title: 'Штрафные', desc: '2 штрафных с разных точек: прицел W/S, закрутка A/D, сила L. При промахе — новая точка.' },
     { id: 'corner', icon: '🚩', title: 'Угловой', desc: 'Разыграй угловой и забей: прострел K, навес I, удар L. До гола или 15 секунд.' },
     { id: 'penalty', icon: '🥅', title: 'Пенальти', desc: 'Удар с 8 метров без стенки: угол W/S, закрутка A/D, сила L.' },
@@ -951,7 +954,8 @@ function handleSimEvents(): void {
         trainingFreekickWasShot = false;
       }
       if (trainingMode && ev.team === 0) {
-        advanceTrainingObjective(ev.through ? 'through' : 'pass');
+        if (ev.cross) advanceTrainingObjective('cross');
+        else advanceTrainingObjective(ev.through ? 'through' : 'pass');
       }
     } else if (ev.type === 'shot') {
       if (
@@ -1137,6 +1141,11 @@ function updateHud(s: SimState): void {
     const defending = s.ball.owner !== null && s.players[s.ball.owner].team === 1;
     const label = defending ? 'Отбор' : 'Удар';
     if (touchShootBtn.textContent !== label) touchShootBtn.textContent = label;
+  }
+  if (touchSlideBtn) {
+    const owning = s.ball.owner !== null && s.players[s.ball.owner].team === 0;
+    const label = owning ? 'Навес' : 'Подкат';
+    if (touchSlideBtn.textContent !== label) touchSlideBtn.textContent = label;
   }
   setText(hudScore, `${s.score[0]} : ${s.score[1]}`);
   setText(hudHalf, s.half === 1 ? '1-й тайм' : '2-й тайм');

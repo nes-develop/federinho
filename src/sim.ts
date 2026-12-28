@@ -12,7 +12,7 @@ export type Phase = 'kickoff' | 'playing' | 'goal' | 'halftime' | 'setpiece' | '
 export type Tactic = 0 | 1 | 2;
 export type FoulKind = 'slide' | 'collision' | 'handball';
 export type BallKickType = 'pass' | 'shot' | 'clear' | null;
-export type TrainingObjectiveId = 'sprint' | 'pass' | 'through' | 'goal' | 'freekick' | 'corner' | 'penalty' | 'tackle' | 'tackleSlide';
+export type TrainingObjectiveId = 'sprint' | 'pass' | 'through' | 'cross' | 'goal' | 'freekick' | 'corner' | 'penalty' | 'tackle' | 'tackleSlide';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
 export const DIFFICULTY_NAMES: Record<Difficulty, string> = {
@@ -234,7 +234,7 @@ export interface MatchStats {
 export type SimEvent =
   | { type: 'goal'; team: Team; scorer: number | null; minute: number }
   | { type: 'shot'; team: Team; player: number; charge: number }
-  | { type: 'pass'; team: Team; player: number; target: number | null; through: boolean }
+  | { type: 'pass'; team: Team; player: number; target: number | null; through: boolean; cross?: boolean }
   | { type: 'tackle'; team: Team; player: number; won: boolean; kind?: 'standing' | 'slide' }
   | { type: 'save'; team: Team; player: number }
   | { type: 'post'; x: number; y: number }
@@ -722,6 +722,7 @@ function doPass(
   errRad: number,
   speedOverride?: number,
   through = false,
+  cross = false,
 ): void {
   const b = s.ball;
   let dx = tx - b.x;
@@ -747,7 +748,14 @@ function doPass(
     s.lastPasserId = passer.id;
     s.lastPasserTimer = 3.0;
   }
-  s.events.push({ type: 'pass', team: passer.team, player: passer.id, target: mate.id, through });
+  s.events.push({
+    type: 'pass',
+    team: passer.team,
+    player: passer.id,
+    target: mate.id,
+    through,
+    cross,
+  });
   if (passer.team === 0) {
     setActivePlayer(s, mate.id);
     s.switchCooldown = 0.5;
@@ -944,6 +952,41 @@ function performShot(
   if (setPieceKick) s.ball.overWallTimer = 0.4;
   s.stats.shots[p.team]++;
   s.events.push({ type: 'shot', team: p.team, player: p.id, charge });
+}
+
+/** Навес в атаке (кнопка J при владении): мяч летит в штрафную на дальнюю штангу. */
+function humanCross(s: SimState, p: Player): void {
+  const b = s.ball;
+  if (b.owner !== p.id) return;
+  if (p.slideTimer > 0 || p.stumbleTimer > 0 || p.recoverTimer > 0) return;
+  if (Math.hypot(p.x - b.x, p.y - b.y) > 1.65) return;
+  const team = p.team;
+  const ad = attackDir(team);
+  const goalX = team === 0 ? FIELD_W : 0;
+  let mate: Player | null = null;
+  let bestScore = -Infinity;
+  for (const m of s.players) {
+    if (m.team !== team || m.id === p.id || m.role === 'GK') continue;
+    const mf = framePos(team, m.x, m.y);
+    const score = mf.x + (m.role === 'FWD' ? 4 : 0) - Math.hypot(m.x - b.x, m.y - b.y) * 0.12;
+    if (score > bestScore) {
+      bestScore = score;
+      mate = m;
+    }
+  }
+  const side = b.y < PITCH_CY ? 1 : -1;
+  const tx = clamp(goalX - ad * 7.5, 3, FIELD_W - 3);
+  const ty = clamp(PITCH_CY + side * 2.4, 4, FIELD_H - 4);
+  const dist = Math.hypot(tx - b.x, ty - b.y);
+  const speed = clamp(dist * 0.95 + 4, 14, 19);
+  if (mate) {
+    doPass(s, p, mate, tx, ty, 0.075, speed, false, true);
+    s.ball.overWallTimer = 0.4;
+  } else {
+    kickBall(s, p, tx - b.x, ty - b.y, speed, 0.08, 'clear');
+    s.ball.overWallTimer = 0.35;
+    s.events.push({ type: 'pass', team, player: p.id, target: null, through: false, cross: true });
+  }
 }
 
 function canSlide(p: Player): boolean {
@@ -3128,8 +3171,15 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
 
   const active = s.players[s.active];
   const gkHolding = active.role === 'GK' && s.ball.owner === active.id;
-  if (input.slide && !s.restart && !gkHolding && active.role !== 'GK' && canSlide(active)) {
-    triggerSlide(s, active, input.moveX, input.moveY);
+  if (input.slide && !s.restart && !gkHolding && active.role !== 'GK') {
+    const ownerNow = s.ball.owner !== null ? s.players[s.ball.owner] : null;
+    const ourPossession = ownerNow !== null && ownerNow.team === 0;
+    if (ourPossession) {
+      // В атаке J — навес в штрафную (а не подкат).
+      if (ownerNow.id === active.id) humanCross(s, active);
+    } else if (canSlide(active)) {
+      triggerSlide(s, active, input.moveX, input.moveY);
+    }
   }
 
   const intents: MoveIntent[] = new Array(s.players.length);
