@@ -22,12 +22,12 @@
     padding: 2px 11px; border-radius: 9px; white-space: nowrap;
   }
   .caption {
-    position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
-    background: rgba(9, 20, 38, 0.78); backdrop-filter: blur(4px); border-radius: 11px;
-    padding: 6px 14px; font-size: 12px; color: #d7e4f2; white-space: nowrap;
+    position: absolute; left: 16px; top: 48px; transform: none;
+    background: rgba(9, 20, 38, 0.72); backdrop-filter: blur(4px); border-radius: 10px;
+    padding: 5px 11px; font-size: 11px; color: #d7e4f2; white-space: nowrap;
     box-shadow: inset 0 0 0 1px rgba(255,255,255,.12);
   }
-  .tag { position: absolute; left: 16px; top: 16px; font-size: 11px; color: #cfe0f0; background: rgba(9,20,38,.7); padding: 5px 10px; border-radius: 9px; }
+  .tag { position: absolute; left: 16px; top: 12px; font-size: 11px; color: #cfe0f0; background: rgba(9,20,38,.7); padding: 5px 10px; border-radius: 9px; }
 </style>
 </head>
 <body>
@@ -42,7 +42,7 @@
     <span class="kit" style="background:linear-gradient(135deg,#2f7bff 50%,#7a1745 50%)"></span>
     <span class="time">1-й тайм · 1:30</span>
   </div>
-  <div class="caption">Концепт D: детализированный low-poly стадион (как в референсе) + мультяшные футболисты</div>
+  <div class="caption">Концепт D: low-poly стадион · вид сверху</div>
 </div>
 <script type="module">
 import * as THREE from 'three';
@@ -75,15 +75,12 @@ const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 50
 if (view === 'wide') {
   camera.position.set(46, 30, 52);
   camera.lookAt(0, 3, 0);
-} else if (view === 'closeup') {
-  camera.position.set(2.0, 2.2, 9.2);
-  camera.lookAt(4.25, 1.25, 2.7);
 } else if (view === 'stadium') {
   camera.position.set(-24, 22, 42);
   camera.lookAt(0, 4, -4);
 } else {
-  camera.position.set(0, 31, 45);
-  camera.lookAt(0, 1.5, 0);
+  camera.position.set(0, 74, 47);
+  camera.lookAt(0, 0, 1.2);
 }
 
 // ---------- Свет ----------
@@ -228,20 +225,31 @@ function makeGoal(side) {
 const goalL = makeGoal(-1); goalL.position.set(-34.8, 0, 0); scene.add(goalL);
 const goalR = makeGoal(1); goalR.rotation.y = Math.PI; goalR.position.set(34.8, 0, 0); scene.add(goalR);
 
-// Угловые флаги
+// Угловые флаги (ровно в углах разметки, с основанием)
 for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-  scene.add(mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.7, 6), std('#f7f7f2'), sx * 34.8, 0.85, sz * 22.4));
-  const flag = mesh(new THREE.PlaneGeometry(0.62, 0.4), std(sx > 0 ? '#ffd23f' : '#ff8a3d', { side: THREE.DoubleSide }), sx * 34.8 - 0.32, 1.5, sz * 22.4);
-  scene.add(flag);
+  const fx = sx * 34.75, fz = sz * 22.35;
+  scene.add(mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.08, 10), std('#e9e4d8'), fx, 0.04, fz, false));
+  scene.add(mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.3, 6), std('#f7f7f2'), fx, 1.18, fz));
+  const flagCol = sz > 0 ? '#ff5a3c' : '#ffd23f';
+  const flagMesh = mesh(new THREE.PlaneGeometry(0.88, 0.52), std(flagCol, { side: THREE.DoubleSide }), fx - sx * 0.46, 2.08, fz);
+  flagMesh.rotation.y = 0.25 * sx;
+  scene.add(flagMesh);
+  // флажок-полоса на флаге
+  const stripe = mesh(new THREE.PlaneGeometry(0.3, 0.52), std('#ffffff', { side: THREE.DoubleSide }), fx - sx * 0.46, 2.08, fz + 0.005);
+  stripe.rotation.y = 0.25 * sx;
+  scene.add(stripe);
 }
 
 // ---------- Трибуны ----------
 const seatPalette = ['#e3263c', '#2f6fd0', '#ffd23f', '#f4f7fb', '#2f7bff', '#ff8a3d'];
-const crowdGeoBody = new THREE.BoxGeometry(0.36, 0.42, 0.3);
-const crowdGeoHead = new THREE.SphereGeometry(0.17, 8, 6);
-const crowdBodyMat = new THREE.MeshStandardMaterial({ roughness: 0.85 });
-const crowdHeadMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
-const skinTones = ['#f2c39c', '#e0a578', '#c88a5e', '#f7d7bd'];
+const crowdGeoBody = new THREE.CylinderGeometry(0.13, 0.2, 0.46, 6);
+const crowdGeoHead = new THREE.IcosahedronGeometry(0.155, 0);
+const crowdGeoHair = new THREE.SphereGeometry(0.16, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
+const crowdBodyMat = new THREE.MeshStandardMaterial({ roughness: 0.85, flatShading: true });
+const crowdHeadMat = new THREE.MeshStandardMaterial({ roughness: 0.8, flatShading: true });
+const crowdHairMat = new THREE.MeshStandardMaterial({ roughness: 0.92, flatShading: true });
+const skinTones = ['#f2c39c', '#e0a578', '#c88a5e', '#f7d7bd', '#a86f4b'];
+const hairTones = ['#3a2114', '#1e1712', '#6b431f', '#d9b04c', '#8a8f98', '#b5452f'];
 const dummy = new THREE.Object3D();
 const tmpColor = new THREE.Color();
 
@@ -255,6 +263,7 @@ function addStand({ len, pos, rotY, rows, stepColor, backColor, roofColor }) {
   const seatsPerRow = Math.floor(len / 1.02);
   const body = new THREE.InstancedMesh(crowdGeoBody, crowdBodyMat, seatsPerRow * rows);
   const heads = new THREE.InstancedMesh(crowdGeoHead, crowdHeadMat, seatsPerRow * rows);
+  const hairs = new THREE.InstancedMesh(crowdGeoHair, crowdHairMat, seatsPerRow * rows);
   let ci = 0;
   for (let r = 0; r < rows; r++) {
     const step = mesh(new THREE.BoxGeometry(len, rowRise, rowDepth), r % 2 ? stepAlt : stepMat, 0, 0.4 + r * rowRise, r * rowDepth + 1.2);
@@ -265,27 +274,37 @@ function addStand({ len, pos, rotY, rows, stepColor, backColor, roofColor }) {
       const x = -len / 2 + 0.6 + s * 1.02 + (Math.random() - 0.5) * 0.18;
       const y = 0.4 + r * rowRise + rowRise / 2;
       const z = r * rowDepth + 1.2;
-      dummy.position.set(x, y + 0.24, z);
-      dummy.rotation.set(0, (Math.random() - 0.5) * 0.6, 0);
-      const sc = 0.85 + Math.random() * 0.3;
+      const sc = 0.82 + Math.random() * 0.34;
+      const wob = (Math.random() - 0.5) * 0.5;
+      const lean = (Math.random() - 0.5) * 0.16;
+      dummy.position.set(x, y + 0.25 * sc, z);
+      dummy.rotation.set(lean * 0.5, wob, lean);
       dummy.scale.set(sc, sc, sc);
       dummy.updateMatrix();
       body.setMatrixAt(ci, dummy.matrix);
       tmpColor.set(seatPalette[Math.floor(Math.random() * seatPalette.length)]);
       body.setColorAt(ci, tmpColor);
-      dummy.position.set(x, y + 0.62 * sc, z);
+      dummy.position.set(x + wob * 0.06, y + 0.61 * sc, z);
+      dummy.rotation.set(0, wob, 0);
       dummy.updateMatrix();
       heads.setMatrixAt(ci, dummy.matrix);
       tmpColor.set(skinTones[Math.floor(Math.random() * skinTones.length)]);
       heads.setColorAt(ci, tmpColor);
+      dummy.position.set(x + wob * 0.06, y + 0.67 * sc, z - 0.015);
+      dummy.scale.set(sc * 1.02, sc * 0.9, sc * 1.02);
+      dummy.updateMatrix();
+      hairs.setMatrixAt(ci, dummy.matrix);
+      tmpColor.set(hairTones[Math.floor(Math.random() * hairTones.length)]);
+      hairs.setColorAt(ci, tmpColor);
       ci++;
     }
   }
-  body.count = ci; heads.count = ci;
-  body.instanceMatrix.needsUpdate = true; heads.instanceMatrix.needsUpdate = true;
+  body.count = ci; heads.count = ci; hairs.count = ci;
+  body.instanceMatrix.needsUpdate = true; heads.instanceMatrix.needsUpdate = true; hairs.instanceMatrix.needsUpdate = true;
   if (body.instanceColor) body.instanceColor.needsUpdate = true;
   if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
-  g.add(body); g.add(heads);
+  if (hairs.instanceColor) hairs.instanceColor.needsUpdate = true;
+  g.add(body); g.add(heads); g.add(hairs);
   // парапет спереди
   g.add(mesh(new THREE.BoxGeometry(len, 0.85, 0.3), std('#d9d3c7'), 0, 0.45, 0.45));
   // задняя стена
@@ -293,8 +312,23 @@ function addStand({ len, pos, rotY, rows, stepColor, backColor, roofColor }) {
   g.add(mesh(new THREE.BoxGeometry(len, backH, 0.8), std(backColor), 0, backH / 2, 1.2 + rows * rowDepth + 0.4));
   // навес-крыша
   const roofMat = std(roofColor);
-  const roof = mesh(new THREE.BoxGeometry(len + 2.5, 0.35, rows * rowDepth + 3.5), roofMat, 0, 5.6 + rows * rowRise, 1.3 + (rows * rowDepth) / 2);
+  const roofY = 5.6 + rows * rowRise;
+  const roofD = rows * rowDepth + 3.5;
+  const roofZ = 1.3 + (rows * rowDepth) / 2;
+  const roof = mesh(new THREE.BoxGeometry(len + 2.5, 0.35, roofD), roofMat, 0, roofY, roofZ);
   g.add(roof);
+  // черепица: ряды панелей с чередованием оттенков
+  const tileCols = [new THREE.Color(roofColor).offsetHSL(0, 0.03, 0.07).getStyle(), new THREE.Color(roofColor).offsetHSL(0, 0, -0.07).getStyle()];
+  const tileMatA = std(tileCols[0], { roughness: 0.8 });
+  const tileMatB = std(tileCols[1], { roughness: 0.8 });
+  const tileLen = 2.2;
+  const tiles = Math.floor((len + 2.5) / tileLen);
+  for (let r = 0; r < 3; r++) {
+    for (let i = 0; i < tiles; i++) {
+      const tile = mesh(new THREE.BoxGeometry(tileLen * 0.94, 0.1, roofD / 3 * 0.92), (i + r) % 2 ? tileMatA : tileMatB, -(len + 2.5) / 2 + tileLen * (i + 0.5), roofY + 0.22 + r * 0.03, roofZ - roofD / 2 + (roofD / 3) * (r + 0.5), false);
+      g.add(tile);
+    }
+  }
   // фермы-опоры крыши
   const trussMat = std('#d7dde5', { metalness: 0.3, roughness: 0.5 });
   const trusses = Math.max(2, Math.floor(len / 12));
@@ -652,7 +686,34 @@ fenceLine(-56, 18, 10, Math.PI / 2); fenceLine(56, 18, 10, Math.PI / 2);
 teamBus(50, -27.5, Math.PI / 2 + 0.15, '#e3263c');
 teamBus(-51, -27, Math.PI / 2 - 0.12, '#2f6fe0');
 
-// ---------- Футболисты (гладкие, атлетичные) ----------
+
+// Фотографы за лицевой линией и стюарды
+function addPhotographer(x, z, rotY, vest = '#ffd23f') {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rotY;
+  g.add(mesh(new THREE.BoxGeometry(0.42, 0.5, 0.32), std('#2d3a4d'), 0, 0.32, 0)); // корпус на корточках
+  g.add(mesh(new THREE.SphereGeometry(0.17, 10, 8), std(skinTones[Math.floor(Math.random() * skinTones.length)]), 0, 0.72, 0));
+  g.add(mesh(new THREE.SphereGeometry(0.175, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), std(hairTones[Math.floor(Math.random() * hairTones.length)]), 0, 0.76, 0));
+  g.add(mesh(new THREE.BoxGeometry(0.3, 0.2, 0.22), std('#1a222d'), 0, 0.56, 0.26)); // камера
+  g.add(mesh(new THREE.CylinderGeometry(0.085, 0.11, 0.2, 10), std('#0f141b'), 0, 0.56, 0.42));
+  g.add(mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.08, 8), std(skinTones[0]), -0.08, 0.5, 0.16, false));
+  scene.add(g);
+}
+addPhotographer(-8, -25.4, Math.PI, '#ff8a3d');
+addPhotographer(-6.8, -25.7, Math.PI, '#2f7bff');
+addPhotographer(7.5, 25.5, 0, '#e3263c');
+addPhotographer(8.8, 25.8, 0, '#ffd23f');
+function addSteward(x, z, rotY) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rotY;
+  g.add(mesh(new THREE.CylinderGeometry(0.17, 0.22, 0.7, 8), std('#ffd23f'), 0, 0.7, 0)); // жилет
+  g.add(mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.5, 8), std('#1d2430'), 0, 0.25, 0));
+  g.add(mesh(new THREE.SphereGeometry(0.16, 10, 8), std('#e0a578'), 0, 1.2, 0));
+  g.add(mesh(new THREE.SphereGeometry(0.165, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), std('#1e1712'), 0, 1.24, 0));
+  scene.add(g);
+}
+addSteward(-33.8, -23.2, 0.7); addSteward(33.8, -23.2, -0.7);
+addSteward(-33.8, 23.2, 0.5); addSteward(33.8, 23.2, -0.5);
+
+// ---------- Футболисты ----------
 const numberCache = new Map();
 function numberTexture(num) {
   if (numberCache.has(num)) return numberCache.get(num);
@@ -877,16 +938,6 @@ gkAway.position.set(32.6, 0, 0); gkAway.rotation.y = -Math.PI / 2; gkAway.userDa
 
 // Судья в центре? нет — мяч
 const matchBall = makeBall(0.8, 0.36, 0.2, 0.36);
-
-// Отдельная пара игроков крупным планом для view=closeup
-if (view === 'closeup') {
-  const hero1 = makePlayer({ ...teams.home, number: 10, mode: 'captain', style: 0 });
-  hero1.position.set(3.6, 0, 3.2); hero1.rotation.y = 0.45; hero1.userData.phase = 1.2; scene.add(hero1);
-  const hero2 = makePlayer({ ...teams.away, number: 10, mode: 'beard', style: 1 });
-  hero2.position.set(4.9, 0, 2.6); hero2.rotation.y = -0.35; hero2.userData.phase = 2.4; scene.add(hero2);
-  const b = makeBall(4.15, 0.36, 4.15, 0.36);
-  players.push(hero1, hero2);
-}
 
 // ---------- Анимация ----------
 const clock = new THREE.Clock();
