@@ -1953,3 +1953,34 @@ kbd {
     padding: 6px 12px;
   }
 }
+
+.penalty-curl {
+  font-size: 11px;
+  font-weight: 800;
+  color: #b9cdf0;
+  letter-spacing: 0.02em;
+  min-width: 96px;
+  text-align: center;
+}
+
+.penalty-curl.active {
+  color: var(--yellow);
+}
+
+.penalty-curl.left {
+  color: #7ed6ff;
+}
+
+.penalty-banner.miss {
+  color: #ff9a4d;
+}
+
+.penalty-hint {
+  font-size: 11px;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  flex-wrap: wrap;
+  white-space: normal;
+  justify-content: center;
+  row-gap: 6px;
+}

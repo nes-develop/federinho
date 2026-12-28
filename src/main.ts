@@ -345,7 +345,8 @@ app.innerHTML = `
         <button class="penalty-back" id="penalty-back" type="button">← В меню</button>
         <div class="penalty-banner" id="penalty-banner"></div>
         <div class="penalty-hint">
-          <span>WASD / стрелки — прицел · держи <b>L</b> / <b>Пробел</b> — сила · отпусти — удар</span>
+          <span>WASD / стрелки — прицел · <b>Q</b>/<b>E</b> — закрутка · держи <b>L</b> / <b>Пробел</b> — сила · отпусти — удар</span>
+          <span class="penalty-curl" id="penalty-curl">Закрутка: —</span>
           <span class="power-label">Сила</span>
           <span class="power"><i id="penalty-power"></i></span>
         </div>
@@ -402,6 +403,7 @@ const penaltyTag = $<HTMLElement>('#penalty-tag');
 const penaltyShotsEl = $<HTMLElement>('#penalty-shots');
 const penaltyGoalsEl = $<HTMLElement>('#penalty-goals');
 const penaltyPowerEl = $<HTMLElement>('#penalty-power');
+const penaltyCurlEl = $<HTMLElement>('#penalty-curl');
 const penaltyBannerEl = $<HTMLElement>('#penalty-banner');
 const penaltyResultOverlay = $<HTMLElement>('#penalty-result-overlay');
 const penaltyResultText = $<HTMLElement>('#penalty-result-text');
@@ -723,6 +725,8 @@ async function startPenalty3D(): Promise<void> {
   penaltyShotsEl.textContent = '0 / 5';
   penaltyGoalsEl.textContent = '0';
   penaltyPowerEl.style.width = '0%';
+  penaltyCurlEl.textContent = 'Закрутка: —';
+  penaltyCurlEl.className = 'penalty-curl';
   penaltyBannerEl.className = 'penalty-banner';
   penaltyResultOverlay.classList.add('hidden');
   showScreen('penalty');
@@ -748,6 +752,16 @@ async function startPenalty3D(): Promise<void> {
       penaltyShotsEl.textContent = `${Math.min(info.shots, 5)} / 5`;
       penaltyGoalsEl.textContent = String(info.goals);
       penaltyPowerEl.style.width = `${Math.round(info.power * 100)}%`;
+      const c = info.curl;
+      if (Math.abs(c) < 0.12) {
+        penaltyCurlEl.textContent = 'Закрутка: —';
+        penaltyCurlEl.className = 'penalty-curl';
+      } else {
+        const n = Math.max(1, Math.min(3, Math.round(Math.abs(c) * 3)));
+        const left = c < 0;
+        penaltyCurlEl.textContent = `Закрутка: ${left ? '◀'.repeat(n) : '▶'.repeat(n)} ${left ? 'влево' : 'вправо'}`;
+        penaltyCurlEl.className = `penalty-curl active ${left ? 'left' : 'right'}`;
+      }
     },
     onBanner: (info) => {
       if (!info) {
