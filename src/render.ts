@@ -783,7 +783,7 @@ export class Renderer {
     ctx.restore();
 
     // маркер забегания (кнопка O)
-    if (p.runTimer > 0) {
+    if (p.runTimer > 0 || p.crossRunTimer > 0) {
       const rp = 0.03 * Math.sin(this.time * 8);
       ctx.strokeStyle = '#7fe3ff';
       ctx.lineWidth = 0.075;

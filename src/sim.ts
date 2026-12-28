@@ -183,6 +183,10 @@ export interface Player {
   /** После паса игрок уходит в ширину, а не бежит за мячом (сек). */
   passSupportTimer: number;
   tackleCooldown: number;
+  /** Рывок в штрафную под навес (кнопка J в атаке). */
+  crossRunTimer: number;
+  crossRunX: number;
+  crossRunY: number;
   gkApproaching: boolean;
   gkAttempted: boolean;
   gkReactTimer: number;
@@ -438,6 +442,9 @@ function makePlayer(team: Team, slot: number, sl: Slot): Player {
     runTimer: 0,
     passSupportTimer: 0,
     tackleCooldown: 0,
+    crossRunTimer: 0,
+    crossRunX: 0,
+    crossRunY: 0,
     gkApproaching: false,
     gkAttempted: false,
     gkReactTimer: 0,
@@ -585,6 +592,7 @@ function setupKickoff(s: SimState, kickoffTeam: Team): void {
     p.gkReactTimer = 0;
     p.runTimer = 0;
     p.passSupportTimer = 0;
+    p.crossRunTimer = 0;
     p.aiTimer = 0.1 + nextRand(s) * 0.12;
   }
 
@@ -977,6 +985,31 @@ function humanCross(s: SimState, p: Player): void {
   const side = b.y < PITCH_CY ? 1 : -1;
   const tx = clamp(goalX - ad * 7.5, 3, FIELD_W - 3);
   const ty = clamp(PITCH_CY + side * 2.4, 4, FIELD_H - 4);
+  const nearTy = clamp(PITCH_CY - side * 1.6, 5, FIELD_H - 5);
+  const nearTx = clamp(goalX - ad * 10, 4, FIELD_W - 4);
+  // Два партнёра делают рывки в штрафную: дальняя штанга и ближняя/центр.
+  const runners = s.players
+    .filter((m) => m.team === team && m.id !== p.id && m.role !== 'GK')
+    .sort(
+      (a, c) =>
+        framePos(team, c.x, c.y).x +
+        (c.role === 'FWD' ? 4 : 0) -
+        Math.hypot(c.x - b.x, c.y - b.y) * 0.1 -
+        (framePos(team, a.x, a.y).x +
+          (a.role === 'FWD' ? 4 : 0) -
+          Math.hypot(a.x - b.x, a.y - b.y) * 0.1),
+    );
+  if (runners[0]) {
+    runners[0].crossRunTimer = 2.3;
+    runners[0].crossRunX = tx;
+    runners[0].crossRunY = ty;
+  }
+  if (runners[1]) {
+    runners[1].crossRunTimer = 2.3;
+    runners[1].crossRunX = nearTx;
+    runners[1].crossRunY = nearTy;
+  }
+  s.attackPushTimer = Math.max(s.attackPushTimer, 2.6);
   const dist = Math.hypot(tx - b.x, ty - b.y);
   const speed = clamp(dist * 0.95 + 4, 14, 19);
   if (mate) {
@@ -1467,6 +1500,9 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
   const teamHasBall =
     (owner !== null && owner.team === team) ||
     (owner === null && s.passTimer > 0 && s.ball.lastTouchTeam === team);
+  if (p.crossRunTimer > 0 && teamHasBall) {
+    return moveToward(p, p.crossRunX, p.crossRunY, true, undefined, 0.35);
+  }
   if (p.runTimer > 0 && teamHasBall) {
     const pf = framePos(team, p.x, p.y);
     const tx = clamp(bf.x + 15, 26, FIELD_W - 6);
@@ -3135,6 +3171,7 @@ export function step(s: SimState, input: InputFrame = emptyInput()): void {
     if (p.runTimer > 0) p.runTimer = Math.max(0, p.runTimer - dt);
     if (p.passSupportTimer > 0) p.passSupportTimer = Math.max(0, p.passSupportTimer - dt);
     if (p.tackleCooldown > 0) p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
+    if (p.crossRunTimer > 0) p.crossRunTimer = Math.max(0, p.crossRunTimer - dt);
     if (p.gkHoldTimer > 0) p.gkHoldTimer = Math.max(0, p.gkHoldTimer - dt);
     if (p.slideTimer > 0) {
       p.slideTimer -= dt;

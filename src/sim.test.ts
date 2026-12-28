@@ -1040,6 +1040,14 @@ describe('sim v0.2: фолы, стандарты, прицел и трениро
     expect(s.ball.overWallTimer).toBeGreaterThan(0.2);
     expect(s.ball.owner).toBeNull();
     expect(Math.abs(s.ball.vy)).toBeGreaterThan(2); // навес на дальнюю штангу
+    // Партнёры делают рывки в штрафную под навес
+    const boxRunners = s.players.filter((q) => q.team === 0 && q.crossRunTimer > 0);
+    expect(boxRunners.length).toBeGreaterThanOrEqual(2);
+    const r0 = boxRunners[0];
+    const d0 = Math.hypot(r0.crossRunX - r0.x, r0.crossRunY - r0.y);
+    for (let i = 0; i < 40; i++) step(s);
+    const d1 = Math.hypot(r0.crossRunX - r0.x, r0.crossRunY - r0.y);
+    expect(d1).toBeLessThan(d0);
 
     const d = startLive(602);
     d.restart = null;
