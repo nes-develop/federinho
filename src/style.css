@@ -1765,3 +1765,191 @@ kbd {
 .player-reset-btn:hover {
   background: rgba(255, 255, 255, 0.12);
 }
+
+/* ------------------------------------------------------------------ */
+/* v0.5 «Пенальти 3D»                                                  */
+/* ------------------------------------------------------------------ */
+
+.screen.penalty-screen {
+  padding: 0;
+  overflow: hidden;
+  background: #07142a;
+}
+
+.screen.penalty-screen.active {
+  display: block;
+}
+
+#penalty-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.penalty-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  color: #fff;
+}
+
+.penalty-tag {
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  font-size: 11px;
+  color: #cfe0f0;
+  background: rgba(9, 20, 38, 0.72);
+  padding: 5px 11px;
+  border-radius: 9px;
+}
+
+.penalty-score {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 20px;
+  border-radius: 16px;
+  background: rgba(9, 20, 38, 0.84);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  font-weight: 900;
+  font-size: 22px;
+}
+
+.penalty-score .p-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #b9cdf0;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.penalty-score .p-num {
+  color: var(--yellow);
+}
+
+.penalty-score .p-sep {
+  opacity: 0.35;
+}
+
+.penalty-back {
+  position: absolute;
+  right: 16px;
+  top: 14px;
+  pointer-events: auto;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(9, 20, 38, 0.78);
+  color: #e7f0fb;
+  border-radius: 11px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.penalty-back:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.penalty-banner {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  transform: translate(-50%, -50%) scale(0.9);
+  font-size: clamp(54px, 9vw, 110px);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-shadow: 0 6px 0 rgba(0, 0, 0, 0.45), 0 0 44px rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.penalty-banner.show {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.penalty-banner.goal {
+  color: var(--yellow);
+}
+
+.penalty-banner.save {
+  color: #7ed6ff;
+}
+
+.penalty-banner small {
+  display: block;
+  font-size: 16px;
+  font-weight: 800;
+  color: #e7f0fb;
+  letter-spacing: 0.02em;
+  margin-top: 4px;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.5);
+}
+
+.penalty-hint {
+  position: absolute;
+  left: 50%;
+  top: 76px;
+  transform: translateX(-50%);
+  background: rgba(7, 17, 33, 0.82);
+  border-radius: 12px;
+  padding: 8px 16px;
+  font-size: 12px;
+  color: #d7e4f2;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  white-space: nowrap;
+}
+
+.penalty-hint .power {
+  width: 190px;
+  height: 14px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.35);
+}
+
+.penalty-hint .power > i {
+  display: block;
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #53e08a, #ffd23f 60%, #ff5a3c);
+  transition: width 0.04s linear;
+}
+
+.penalty-hint .power-label {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #b9cdf0;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.penalty-hud .overlay {
+  pointer-events: auto;
+}
+
+@media (max-width: 760px) {
+  .penalty-hint > span:first-child {
+    display: none;
+  }
+  .penalty-hint {
+    font-size: 11px;
+    padding: 6px 12px;
+  }
+}
