@@ -4,18 +4,17 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { Pool } from 'pg';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(__dirname, '..');
+const CWD = process.cwd();
+const ROOT = CWD;
 
 // Минимальная загрузка .env (без зависимостей)
 function loadEnv(): void {
-  for (const file of ['.env', '.env.local']) {
-    const p = join(ROOT, file);
+  for (const file of ['.env', '.env.local', join(CWD, '..', 'shared', '.env')]) {
+    const p = file.includes('/') ? file : join(ROOT, file);
     if (!existsSync(p)) continue;
     for (const line of readFileSync(p, 'utf8').split('\n')) {
       const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/i);
@@ -197,7 +196,9 @@ async function getAdminSession(req: IncomingMessage): Promise<{ login: string; t
   return { login: r.rows[0].login as string, token };
 }
 
-const ADMIN_HTML_PATH = join(__dirname, 'admin.html');
+const ADMIN_HTML_PATH = existsSync(join(CWD, 'admin.html'))
+  ? join(CWD, 'admin.html')
+  : join(CWD, 'server', 'admin.html');
 
 async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   const method = req.method ?? 'GET';
