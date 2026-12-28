@@ -1039,7 +1039,8 @@ describe('sim v0.2: фолы, стандарты, прицел и трениро
     expect(s.events.some((e) => e.type === 'pass' && e.cross === true)).toBe(true);
     expect(s.ball.overWallTimer).toBeGreaterThan(0.2);
     expect(s.ball.owner).toBeNull();
-    expect(Math.abs(s.ball.vy)).toBeGreaterThan(2); // навес на дальнюю штангу
+    expect(s.active).toBe(p.id); // управление остаётся на пасующем, адресат бежит сам
+    expect(Math.abs(s.ball.vy)).toBeGreaterThan(2); // навес в сторону штанги
     // Партнёры делают рывки в штрафную под навес
     const boxRunners = s.players.filter((q) => q.team === 0 && q.crossRunTimer > 0);
     expect(boxRunners.length).toBeGreaterThanOrEqual(2);
