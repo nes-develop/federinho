@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "server": "tsx server/index.ts",
-    "typecheck:server": "tsc -p server/tsconfig.json"
+    "typecheck:server": "tsc -p server/tsconfig.json",
+    "admin:pass": "tsx server/set-password.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
