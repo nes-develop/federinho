@@ -16,7 +16,13 @@ interface OutboxMatch {
   createdAt: string;
 }
 
-type OutboxItem = OutboxEvent | OutboxMatch;
+interface OutboxProfile {
+  kind: 'profile';
+  profile: Record<string, unknown>;
+  createdAt: string;
+}
+
+type OutboxItem = OutboxEvent | OutboxMatch | OutboxProfile;
 
 const OUTBOX_KEY = 'federinho.outbox.v1';
 const MAX_OUTBOX = 300;
@@ -74,6 +80,13 @@ export function queueMatch(match: Record<string, unknown>): void {
   writeOutbox(outbox);
 }
 
+/** Ставит в очередь последний снимок профиля (старые снимки профиля заменяются). */
+export function queueProfile(profile: Record<string, unknown>): void {
+  const outbox: OutboxItem[] = readOutbox().filter((i) => i.kind !== 'profile');
+  outbox.push({ kind: 'profile', profile, createdAt: new Date().toISOString() });
+  writeOutbox(outbox);
+}
+
 export async function flushOutbox(): Promise<void> {
   if (!canUse() || flushing) return;
   const meta = readMeta();
@@ -114,6 +127,23 @@ export async function flushOutbox(): Promise<void> {
       if (!res.ok) break;
       outbox = outbox.filter((i) => i !== m);
       writeOutbox(outbox);
+    }
+    const profiles = outbox.filter((i): i is OutboxProfile => i.kind === 'profile');
+    const latest = profiles[profiles.length - 1];
+    if (latest) {
+      const res = await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId: meta.deviceId,
+          nickname: meta.nickname ?? 'Игрок',
+          profile: latest.profile,
+        }),
+      });
+      if (res.ok) {
+        outbox = outbox.filter((i) => i.kind !== 'profile');
+        writeOutbox(outbox);
+      }
     }
   } catch {
     // сервер недоступен — попробуем при следующем флаше

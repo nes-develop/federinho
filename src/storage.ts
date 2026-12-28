@@ -5,7 +5,17 @@
  */
 
 import type { Difficulty } from './sim';
-import { queueEvent, queueMatch } from './api';
+import {
+  addMatchXp,
+  addTrainingXp,
+  defaultProfile,
+  normalizeProfile,
+  spendPoint,
+  type PlayerProfile,
+  type StatId,
+  type XpAward,
+} from './player';
+import { queueEvent, queueMatch, queueProfile } from './api';
 
 export interface MatchRecord {
   id: string;
@@ -48,6 +58,7 @@ interface LocalStore {
   difficulty: Difficulty;
   stadiumId: string;
   scheme: string;
+  profile: PlayerProfile;
   matches: MatchRecord[];
   events: LoggedEvent[];
 }
@@ -71,6 +82,7 @@ function freshStore(): LocalStore {
     difficulty: 'medium',
     stadiumId: 'veb-arena',
     scheme: '2-2-2',
+    profile: defaultProfile(),
     matches: [],
     events: [],
   };
@@ -112,6 +124,7 @@ function readStore(): LocalStore {
       stadiumId:
         typeof parsed.stadiumId === 'string' && parsed.stadiumId ? parsed.stadiumId : 'veb-arena',
       scheme: typeof parsed.scheme === 'string' && parsed.scheme ? parsed.scheme : '2-2-2',
+      profile: normalizeProfile(parsed.profile),
       matches: Array.isArray(parsed.matches) ? parsed.matches : [],
       events: Array.isArray(parsed.events) ? parsed.events : [],
     };
@@ -296,4 +309,74 @@ export function downloadLog(): void {
 export function getLogSummary(): { matches: number; events: number } {
   const store = readStore();
   return { matches: store.matches.length, events: store.events.length };
+}
+
+// ---------------------------------------------------------------------------
+// v0.4 «Мой игрок»
+// ---------------------------------------------------------------------------
+
+export function getProfile(): PlayerProfile {
+  return normalizeProfile(readStore().profile);
+}
+
+function saveProfile(profile: PlayerProfile): PlayerProfile {
+  const store = readStore();
+  const clean = normalizeProfile(profile);
+  store.profile = clean;
+  writeStore(store);
+  queueProfile(clean as unknown as Record<string, unknown>);
+  return clean;
+}
+
+/** Начисляет опыт за матч (только за доигранный и с достаточной активностью). */
+export function recordMatchXp(
+  record: Pick<MatchRecord, 'completed' | 'scoreFor' | 'scoreAgainst' | 'difficulty'>,
+  humanActions: number,
+): XpAward {
+  const before = getProfile();
+  const award = addMatchXp(before, {
+    completed: record.completed,
+    scoreFor: record.scoreFor,
+    scoreAgainst: record.scoreAgainst,
+    difficulty: record.difficulty ?? 'medium',
+    humanActions,
+  });
+  if (award.xp > 0) {
+    award.profile = saveProfile(award.profile);
+    logEvent('xp_earned', {
+      source: 'match',
+      xp: award.xp,
+      level: award.levelAfter,
+      leveled_up: award.leveledUp,
+      score_for: record.scoreFor,
+      score_against: record.scoreAgainst,
+      difficulty: record.difficulty ?? 'medium',
+    });
+  }
+  return award;
+}
+
+/** Начисляет опыт за полностью пройденный раздел тренировки. */
+export function recordTrainingXp(section: string, objectives: number): XpAward {
+  const before = getProfile();
+  const award = addTrainingXp(before, section, objectives);
+  if (award.xp > 0) {
+    award.profile = saveProfile(award.profile);
+    logEvent('xp_earned', {
+      source: 'training',
+      section,
+      xp: award.xp,
+      level: award.levelAfter,
+      leveled_up: award.leveledUp,
+    });
+  }
+  return award;
+}
+
+export function spendStatPoint(stat: StatId): { ok: boolean; profile: PlayerProfile } {
+  const res = spendPoint(getProfile(), stat);
+  if (!res.ok) return { ok: false, profile: getProfile() };
+  const profile = saveProfile(res.profile);
+  logEvent('stat_spent', { stat, value: profile.stats[stat], level: profile.totalXp });
+  return { ok: true, profile };
 }

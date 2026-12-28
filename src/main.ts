@@ -5,6 +5,18 @@ import { sound } from './sound';
 import { Renderer, type RenderSnapshot } from './render';
 import { DEFAULT_STADIUM_ID, STADIUMS, STADIUM_LIST, type StadiumTheme } from './stadiums';
 import {
+  MAX_LEVEL,
+  STAT_LIST,
+  STAT_MAX,
+  XP_REASONS,
+  availablePoints,
+  levelInfo,
+  statBonusText,
+  totalXpForLevel,
+  type StatId,
+  type XpAward,
+} from './player';
+import {
   DIFFICULTY_NAMES,
   FIXED_DT,
   SCHEME_LIST,
@@ -28,29 +40,28 @@ import {
   downloadLog,
   getDifficulty,
   getLogSummary,
+  getProfile,
   getScheme,
   getStadiumId,
   getNickname,
   logEvent,
   logMatchEnd,
   logMatchStart,
+  recordMatchXp,
+  recordTrainingXp,
   setDifficulty,
   setNickname,
   setScheme,
   setStadiumId,
+  spendStatPoint,
   type MatchRecord,
 } from './storage';
 
-type ScreenName = 'menu' | 'modes' | 'name' | 'match' | 'result';
+type ScreenName = 'menu' | 'modes' | 'name' | 'match' | 'result' | 'mobile' | 'player';
 
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.4.0';
 
 const STUBS: Record<string, { title: string; version: string; text: string }> = {
-  player: {
-    title: 'Мой игрок',
-    version: 'v0.4',
-    text: 'Персонаж с параметрами: скорость, удар, пас, выносливость. Опыт за матчи и рост характеристик.',
-  },
   scenario: {
     title: 'Сценарий дня',
     version: 'v0.6',
@@ -113,16 +124,16 @@ app.innerHTML = `
           <div class="logo-ball" aria-hidden="true">⚽</div>
           <h1>FEDERINHO</h1>
           <p class="tagline">детский онлайн-футбол</p>
-          <span class="version-badge">v0.3 · стадионы</span>
+          <span class="version-badge">v0.4 · мой игрок</span>
         </div>
         <nav class="menu-list" aria-label="Главное меню">
           <button class="menu-btn primary" data-go="modes">
             <span class="menu-btn-title">Играть</span>
             <span class="menu-btn-sub">Против ИИ · 6+1 · ВЭБ Арена</span>
           </button>
-          <button class="menu-btn" data-stub="player">
+          <button class="menu-btn" data-go="player" id="btn-player">
             <span class="menu-btn-title">Мой игрок</span>
-            <span class="menu-btn-sub">Скоро появится · v0.4</span>
+            <span class="menu-btn-sub" id="menu-player-sub">Уровень 1</span>
           </button>
           <button class="menu-btn" data-stub="scenario">
             <span class="menu-btn-title">Сценарий дня</span>
@@ -275,7 +286,8 @@ app.innerHTML = `
       <div class="overlay hidden" id="training-complete-overlay">
         <div class="modal-card">
           <h2>Тренировка пройдена!</h2>
-          <p class="page-sub">Ты освоил управление и забил со штрафного. Так держать!</p>
+          <p class="page-sub" id="training-complete-sub">Так держать!</p>
+          <p class="training-xp" id="training-xp"></p>
           <div class="modal-actions vertical">
             <button class="btn btn-primary" id="btn-training-again">Ещё раз</button>
             <button class="btn" id="btn-training-menu">В меню</button>
@@ -310,6 +322,20 @@ app.innerHTML = `
 
     <section class="screen" id="screen-result"></section>
 
+    <section class="screen" id="screen-player">
+      <div class="panel-page player-page" id="player-page"></div>
+    </section>
+
+    <section class="screen" id="screen-mobile">
+      <div class="panel-page narrow mobile-stub">
+        <div class="logo-ball" aria-hidden="true">📱</div>
+        <h2>Federinho на телефоне — скоро</h2>
+        <p class="page-sub">Пока игра рассчитана на компьютер: клавиатура и большой экран. Открой ссылку на ПК или ноутбуке — и погнали!</p>
+        <p class="page-sub">Мобильная версия уже в планах (тач-управление в бете).</p>
+        <button class="btn" id="btn-mobile-beta">Всё равно попробовать (бета)</button>
+      </div>
+    </section>
+
     <div class="overlay hidden" id="modal-overlay" role="dialog" aria-modal="true">
       <div class="modal-card">
         <button class="modal-close" id="modal-close" aria-label="Закрыть">×</button>
@@ -328,6 +354,10 @@ function $<T extends HTMLElement>(sel: string): T {
 }
 
 const resultScreen = $<HTMLElement>('#screen-result');
+const playerPage = $<HTMLElement>('#player-page');
+const trainingXpEl = $<HTMLElement>('#training-xp');
+const trainingCompleteSub = $<HTMLElement>('#training-complete-sub');
+const menuPlayerSub = $<HTMLElement>('#menu-player-sub');
 const modalOverlay = $<HTMLElement>('#modal-overlay');
 const modalTitle = $<HTMLElement>('#modal-title');
 const modalBody = $<HTMLElement>('#modal-body');
@@ -558,6 +588,10 @@ function showScreen(next: ScreenName): void {
   }
   if (next === 'menu') {
     logCountEl.textContent = String(getLogSummary().matches);
+    updateMenuPlayerSub();
+  }
+  if (next === 'player') {
+    renderPlayer();
   }
   if (next === 'name') {
     nameInput.value = getNickname() ?? '';
@@ -606,6 +640,92 @@ window.addEventListener('keydown', (e) => {
     closeModal();
   }
 });
+
+// ---------------------------------------------------------------------------
+// v0.4 «Мой игрок»
+// ---------------------------------------------------------------------------
+
+function updateMenuPlayerSub(): void {
+  const p = getProfile();
+  const info = levelInfo(p.totalXp);
+  const pts = availablePoints(p.totalXp, p.stats);
+  menuPlayerSub.textContent =
+    pts > 0
+      ? `Уровень ${info.level} · есть ${pts} ${pluralPoints(pts)} характеристик`
+      : info.isMax
+        ? `Уровень ${MAX_LEVEL} · максимум`
+        : `Уровень ${info.level} · ${info.into} / ${info.need} XP`;
+}
+
+function renderPlayer(): void {
+  const profile = getProfile();
+  const info = levelInfo(profile.totalXp);
+  const points = availablePoints(profile.totalXp, profile.stats);
+  const xpPct = info.isMax ? 100 : Math.min(100, Math.round((info.into / info.need) * 100));
+  const statsHtml = STAT_LIST.map((st) => {
+    const val = profile.stats[st.id];
+    const barPct = Math.round(((val - 1) / (STAT_MAX - 1)) * 100);
+    const canAdd = points > 0 && val < STAT_MAX;
+    return `<div class="pstat" data-stat-row="${st.id}">
+      <div class="pstat-icon" aria-hidden="true">${st.icon}</div>
+      <div class="pstat-main">
+        <div class="pstat-top"><span class="pstat-name">${st.title}</span><span class="pstat-val">${val} / ${STAT_MAX}</span></div>
+        <div class="pstat-bar"><div class="pstat-fill" style="width:${barPct}%"></div></div>
+        <div class="pstat-desc">${escapeHtml(st.desc)}${val > 1 ? ` · ${escapeHtml(statBonusText(st.id, val))}` : ''}</div>
+      </div>
+      <button type="button" class="pstat-plus" data-stat="${st.id}" ${canAdd ? '' : 'disabled'} aria-label="Увеличить: ${st.title}">+</button>
+    </div>`;
+  }).join('');
+  const pointsLine =
+    points > 0
+      ? `<div class="player-points has-points">Есть <b>${points}</b> ${pluralPoints(points)} характеристик — жми «+»!</div>`
+      : `<div class="player-points">Очки характеристик дают за новый уровень: +2 за уровень. Пока всё распределено.</div>`;
+  playerPage.innerHTML = `
+    <button class="back-btn" data-go="menu">← Назад</button>
+    <div class="player-head">
+      <div class="player-avatar" aria-hidden="true">⚽</div>
+      <div class="player-head-main">
+        <h2>Мой игрок</h2>
+        <p class="page-sub">Уровень ${info.level}${info.isMax ? ' · максимум' : ''} · всего ${profile.totalXp} / ${totalXpForLevel(MAX_LEVEL)} XP</p>
+        <div class="xp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${info.need || 1}" aria-valuenow="${info.into}">
+          <div class="xp-fill" style="width:${xpPct}%"></div>
+        </div>
+        <p class="field-hint">${info.isMax ? 'Максимальный уровень достигнут!' : `${info.into} / ${info.need} XP до уровня ${info.level + 1}`}</p>
+      </div>
+    </div>
+    ${pointsLine}
+    <div class="player-stats">${statsHtml}</div>
+    <div class="player-summary">
+      <div><span>Матчей</span><b>${profile.matches}</b></div>
+      <div><span>Побед</span><b>${profile.wins}</b></div>
+      <div><span>Забито голов</span><b>${profile.goals}</b></div>
+    </div>
+    <details class="player-help">
+      <summary>Как растёт игрок</summary>
+      <ul>
+        <li>Опыт за матч начисляется только за доигранный матч против ИИ: победа +60, ничья +35, поражение +10, каждый гол +12. Сложность: лёгкий ×0.75, средний ×1.0, сложный ×1.4. Максимум 200 XP за матч.</li>
+        <li>Нужно хотя бы 3 действия с мячом (пас, удар, навес или отбор) — за простое стояние опыт не дают.</li>
+        <li>Тренировка: за полностью пройденный раздел 1 раз в день (10 XP + 5 за задание), дневной лимит 60 XP.</li>
+        <li>Порог уровня: 80 + (уровень−1)×25 XP. За каждый уровень — +2 очка характеристик. Максимум — ${MAX_LEVEL} уровень.</li>
+        <li>Бонусы работают для того, кем ты управляешь в матче и на тренировке. Максимум по характеристике — ${STAT_MAX}, общий бонус — до ~12%.</li>
+      </ul>
+    </details>`;
+  playerPage.querySelectorAll<HTMLButtonElement>('.pstat-plus').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const stat = btn.dataset.stat as StatId | undefined;
+      if (!stat) return;
+      spendStatPoint(stat);
+      renderPlayer();
+      updateMenuPlayerSub();
+    });
+  });
+  playerPage.querySelectorAll<HTMLElement>('[data-go]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const go = btn.dataset.go as ScreenName | undefined;
+      if (go) showScreen(go);
+    });
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Навигация меню
@@ -669,6 +789,7 @@ function startMatch(nickname: string): void {
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
     difficulty: selectedDifficulty,
     scheme: selectedScheme,
+    playerStats: getProfile().stats,
   });
   matchLogged = false;
   abandonedFlag = false;
@@ -766,8 +887,10 @@ function startTraining(section: TrainingSection = 'attack'): void {
   trainingFreekickWasShot = false;
   activeStadium = STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!;
   activeScheme = '2-2-2';
+  trainingXpEl.textContent = '';
   const s = createTraining({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
+    playerStats: getProfile().stats,
   });
   if (section === 'defense') startTrainingDefense(s, 0);
   sim = s;
@@ -839,7 +962,15 @@ function completeTraining(): void {
   logEvent('training_complete', {
     nickname: matchNickname,
     duration: Math.round(sim.elapsed * 10) / 10,
+    section: trainingSection,
   });
+  trainingCompleteSub.textContent = `Раздел «${TRAINING_SECTIONS[trainingSection].title}» пройден. Так держать!`;
+  const award = recordTrainingXp(trainingSection, trainingObjectives.length);
+  if (award.xp > 0) {
+    trainingXpEl.innerHTML = `<b>+${award.xp} XP</b>${award.leveledUp ? ` · 🎉 Новый уровень ${award.levelAfter}! +${award.pointsGained} ${pluralPoints(award.pointsGained)} характеристик` : ''}`;
+  } else {
+    trainingXpEl.textContent = award.reason ? XP_REASONS[award.reason] : '';
+  }
   trainingCompleteOverlay.classList.remove('hidden');
 }
 
@@ -1070,12 +1201,21 @@ function finalizeMatch(abandoned: boolean): void {
     },
   });
   logMatchEnd(record);
+  const award = recordMatchXp(record, sim.stats.humanActions);
   paused = false;
   pauseOverlay.classList.add('hidden');
-  showResult(record);
+  showResult(record, award);
 }
 
-function showResult(record: MatchRecord): void {
+function pluralPoints(n: number): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return 'очко';
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return 'очка';
+  return 'очков';
+}
+
+function showResult(record: MatchRecord, award?: XpAward): void {
   const title =
     record.result === 'win' ? 'ПОБЕДА!' : record.result === 'draw' ? 'НИЧЬЯ' : 'ПОРАЖЕНИЕ';
   const emoji = record.result === 'win' ? '🏆' : record.result === 'draw' ? '🤝' : '💪';
@@ -1087,6 +1227,20 @@ function showResult(record: MatchRecord): void {
   const safeName = escapeHtml(record.nickname);
   const recordDifficulty = record.difficulty ?? 'medium';
   const safeDiffName = escapeHtml(DIFFICULTY_NAMES[recordDifficulty] ?? 'Средний');
+  let xpHtml = '';
+  if (award && award.xp > 0) {
+    const info = levelInfo(getProfile().totalXp);
+    const nextLine = info.isMax
+      ? 'Максимальный уровень!'
+      : `Уровень ${info.level} · ${info.into} / ${info.need} XP до следующего`;
+    xpHtml = `<div class="result-xp">
+      <div class="result-xp-gain">+${award.xp} XP</div>
+      ${award.leveledUp ? `<div class="result-levelup">🎉 Новый уровень ${award.levelAfter}! +${award.pointsGained} ${pluralPoints(award.pointsGained)} характеристик</div>` : ''}
+      <div class="result-xp-progress">${escapeHtml(nextLine)} · очки — в «Мой игрок»</div>
+    </div>`;
+  } else if (award && award.reason) {
+    xpHtml = `<div class="result-xp muted"><div class="result-xp-progress">${escapeHtml(XP_REASONS[award.reason])}</div></div>`;
+  }
   resultScreen.innerHTML = `
     <div class="result-card">
       <div class="result-emoji" aria-hidden="true">${record.completed ? emoji : abandonedEmoji}</div>
@@ -1097,6 +1251,7 @@ function showResult(record: MatchRecord): void {
         <span class="score-big">${record.scoreFor} : ${record.scoreAgainst}</span>
         <span class="away-name">ИИ</span>
       </div>
+      ${xpHtml}
       <div class="result-stats">
         <div><span>Удары</span><b>${record.stats.shotsFor} : ${record.stats.shotsAgainst}</b></div>
         <div><span>Сейвы вратаря</span><b>${record.stats.savesFor} : ${record.stats.savesAgainst}</b></div>
@@ -1334,8 +1489,19 @@ if (import.meta.env.DEV) {
   };
 }
 
+const isMobileDevice = (() => {
+  try {
+    const ua = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    return ua || (coarse && window.innerWidth < 820);
+  } catch {
+    return false;
+  }
+})();
+$('#btn-mobile-beta').addEventListener('click', () => showScreen('menu'));
+
 logEvent('session_start', { version: APP_VERSION });
-showScreen('menu');
+showScreen(isMobileDevice ? 'mobile' : 'menu');
 void flushOutbox();
 setInterval(() => void flushOutbox(), 5000);
 window.addEventListener('online', () => void flushOutbox());

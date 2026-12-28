@@ -6,6 +6,8 @@
  * Фиксированный таймстеп 60 Гц, детерминированный PRNG (seed).
  */
 
+import { statEffectsFrom, type PlayerStats, type StatEffects } from './player';
+
 export type Team = 0 | 1;
 export type Role = 'GK' | 'DEF' | 'MID' | 'FWD';
 export type Phase = 'kickoff' | 'playing' | 'goal' | 'halftime' | 'setpiece' | 'ended';
@@ -279,6 +281,8 @@ export interface MatchStats {
   saves: [number, number];
   passCount: [number, number];
   possession: [number, number];
+  /** Действия игрока (пасы, удары, навесы, отборы) — для анти-афк при начислении XP. */
+  humanActions: number;
 }
 
 export type SimEvent =
@@ -312,6 +316,8 @@ export interface SimState {
   phaseTimer: number;
   difficulty: Difficulty;
   scheme: SchemeId;
+  /** Бонусы характеристик «Моего игрока» (только для активного игрока команды 0). */
+  effects: StatEffects | null;
   players: Player[];
   ball: Ball;
   score: [number, number];
@@ -501,11 +507,18 @@ function makePlayer(team: Team, slot: number, sl: Slot): Player {
 }
 
 export function createMatch(
-  opts: { seed?: number; halfDuration?: number; difficulty?: Difficulty; scheme?: SchemeId } = {},
+  opts: {
+    seed?: number;
+    halfDuration?: number;
+    difficulty?: Difficulty;
+    scheme?: SchemeId;
+    playerStats?: PlayerStats;
+  } = {},
 ): SimState {
   const seed = (opts.seed ?? 1234567) | 0;
   const difficulty = opts.difficulty ?? 'medium';
   const scheme = opts.scheme ?? '2-2-2';
+  const effects = opts.playerStats ? statEffectsFrom(opts.playerStats) : null;
   const players: Player[] = [];
   for (const team of [0, 1] as Team[]) {
     for (let slot = 0; slot < FORMATIONS[scheme].length; slot++) {
@@ -524,6 +537,7 @@ export function createMatch(
     phaseTimer: KICKOFF_TIME,
     difficulty,
     scheme,
+    effects,
     players,
     ball: {
       x: PITCH_CX,
@@ -558,6 +572,7 @@ export function createMatch(
       saves: [0, 0],
       passCount: [0, 0],
       possession: [0, 0],
+      humanActions: 0,
     },
     training: false,
     trainingFreekickStarted: false,
@@ -789,9 +804,14 @@ function doPass(
   let dx = tx - b.x;
   let dy = ty - b.y;
   const d = Math.hypot(dx, dy) || 1;
-  const speed =
+  let speed =
     speedOverride ?? clamp(Math.sqrt(2 * BALL_FRICTION * Math.max(d, 1)) + 2.3, 8.5, 18);
-  const ang = (nextRand(s) * 2 - 1) * errRad;
+  let err = errRad;
+  if (s.effects && passer.team === 0 && passer.id === s.active) {
+    speed *= s.effects.passSpeedMult;
+    err *= s.effects.passErrorMult;
+  }
+  const ang = (nextRand(s) * 2 - 1) * err;
   const nx = dx / d;
   const ny = dy / d;
   const ca = Math.cos(ang);
@@ -827,6 +847,7 @@ function doPass(
 
 function humanPass(s: SimState, p: Player, input: InputFrame, through: boolean): void {
   const b = s.ball;
+  if (p.team === 0 && p.id === s.active) s.stats.humanActions++;
   const lofted =
     through && s.restart !== null && (s.restart.type === 'freekick' || s.restart.type === 'corner');
   let ax = input.moveX;
@@ -991,13 +1012,17 @@ function performShot(
     s.restart !== null && (s.restart.type === 'freekick' || s.restart.type === 'corner');
   const human = p.id === s.active;
   const curl = human && setPieceKick ? s.setPieceCurl * 0.95 : 0;
-  const spread = (0.02 + 0.085 * charge) * (p.stamina < 25 ? 1.35 : 1) * (oneTouch ? 1.9 : 1);
+  const boosted = !!s.effects && p.team === 0 && p.id === s.active;
+  if (boosted) s.stats.humanActions++;
+  let spread = (0.02 + 0.085 * charge) * (p.stamina < 25 ? 1.35 : 1) * (oneTouch ? 1.9 : 1);
+  if (boosted && s.effects) spread *= s.effects.shotSpreadMult;
   const ang = (nextRand(s) * 2 - 1) * spread;
   const ca = Math.cos(ang);
   const sa = Math.sin(ang);
   const rx = dx * ca - dy * sa;
   const ry = dx * sa + dy * ca;
-  const speed = (14.5 + 11.5 * charge + (p.stamina > 70 ? 0.7 : 0)) * (oneTouch ? 0.95 : 1);
+  let speed = (14.5 + 11.5 * charge + (p.stamina > 70 ? 0.7 : 0)) * (oneTouch ? 0.95 : 1);
+  if (boosted && s.effects) speed *= s.effects.shotPowerMult;
   const perpX = -ry;
   const perpY = rx;
   const latVel = p.vx * perpX + p.vy * perpY;
@@ -1020,6 +1045,7 @@ function performShot(
 function humanCross(s: SimState, p: Player, switchActive = false): void {
   const b = s.ball;
   if (b.owner !== p.id) return;
+  if (p.team === 0 && p.id === s.active) s.stats.humanActions++;
   if (p.slideTimer > 0 || p.stumbleTimer > 0 || p.recoverTimer > 0) return;
   if (Math.hypot(p.x - b.x, p.y - b.y) > 1.65) return;
   const team = p.team;
@@ -1093,6 +1119,7 @@ function canSlide(p: Player): boolean {
 }
 
 function triggerSlide(s: SimState, p: Player, dx: number, dy: number): void {
+  if (p.team === 0 && p.id === s.active) s.stats.humanActions++;
   let len = Math.hypot(dx, dy);
   let nx: number;
   let ny: number;
@@ -1879,6 +1906,8 @@ function integratePlayer(s: SimState, p: Player, it: MoveIntent, dt: number): vo
     if (p.team === 1 && it.speedOverride === undefined) {
       maxSpeed *= DIFFICULTY_TUNING[s.difficulty].aiSpeed;
     }
+    const fx = s.effects && p.team === 0 && p.id === s.active ? s.effects : null;
+    if (fx) maxSpeed *= fx.speedMult;
     const canSprint = it.sprint && p.stamina > 1.5 && it.speedOverride === undefined;
     p.sprinting = canSprint && mag > 0.25;
     if (p.sprinting) maxSpeed *= SPRINT_MULT;
@@ -1899,9 +1928,9 @@ function integratePlayer(s: SimState, p: Player, it: MoveIntent, dt: number): vo
     p.dirX = ux;
     p.dirY = uy;
     const speed = Math.hypot(p.vx, p.vy);
-    if (p.sprinting) p.stamina = Math.max(0, p.stamina - 12.5 * dt);
-    else if (speed > maxSpeed * 0.55) p.stamina = Math.max(0, p.stamina - 0.45 * dt);
-    else p.stamina = Math.min(100, p.stamina + (speed < 1.2 ? 14 : 7) * dt);
+    if (p.sprinting) p.stamina = Math.max(0, p.stamina - 12.5 * dt * (fx?.staminaDrainMult ?? 1));
+    else if (speed > maxSpeed * 0.55) p.stamina = Math.max(0, p.stamina - 0.45 * dt * (fx?.staminaDrainMult ?? 1));
+    else p.stamina = Math.min(100, p.stamina + (speed < 1.2 ? 14 : 7) * dt * (fx?.staminaRecoveryMult ?? 1));
   } else {
     p.sprinting = false;
     const sp = Math.hypot(p.vx, p.vy);
@@ -1914,7 +1943,8 @@ function integratePlayer(s: SimState, p: Player, it: MoveIntent, dt: number): vo
       p.vx *= k;
       p.vy *= k;
     }
-    p.stamina = Math.min(100, p.stamina + (sp < 1.2 ? 15 : 7) * dt);
+    const fxIdle = s.effects && p.team === 0 && p.id === s.active ? s.effects : null;
+    p.stamina = Math.min(100, p.stamina + (sp < 1.2 ? 15 : 7) * dt * (fxIdle?.staminaRecoveryMult ?? 1));
   }
   p.x += p.vx * dt;
   p.y += p.vy * dt;
@@ -2999,11 +3029,12 @@ function resetTrainingPositions(s: SimState): void {
 }
 
 export function createTraining(
-  opts: { seed?: number; difficulty?: Difficulty } = {},
+  opts: { seed?: number; difficulty?: Difficulty; playerStats?: PlayerStats } = {},
 ): SimState {
   const s = createMatch({
     seed: opts.seed ?? 424242,
     difficulty: opts.difficulty ?? 'easy',
+    playerStats: opts.playerStats,
   });
   s.training = true;
   s.trainingFreekickStarted = false;
@@ -3097,6 +3128,7 @@ function attemptStandingTackle(s: SimState, p: Player): void {
   const ny = dy / d;
   p.dirX = nx;
   p.dirY = ny;
+  if (p.team === 0 && p.id === s.active) s.stats.humanActions++;
   if (d > 1.9) {
     // Далеко: только короткий выпад в сторону мяча без штрафа и потери мяча.
     p.vx += nx * 2.2;

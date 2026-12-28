@@ -35,7 +35,25 @@ const PORT = Number(process.env.PORT ?? 5190);
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgresql://localhost:5432/federinho';
 const ADMIN_LOGIN = process.env.ADMIN_LOGIN ?? 'admin';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? '';
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.4.0';
+const MAX_LEVEL = 20;
+const MAX_TOTAL_XP = (() => {
+  let total = 0;
+  for (let k = 1; k < MAX_LEVEL; k++) total += 80 + (k - 1) * 25;
+  return total;
+})();
+
+function levelFromXp(totalXp: number): number {
+  let xp = Math.max(0, Math.floor(totalXp));
+  let level = 1;
+  while (level < MAX_LEVEL) {
+    const need = 80 + (level - 1) * 25;
+    if (xp < need) return level;
+    xp -= need;
+    level++;
+  }
+  return MAX_LEVEL;
+}
 
 const pool = new Pool({ connectionString: DATABASE_URL, max: 5 });
 
@@ -104,6 +122,9 @@ async function ensureSchema(): Promise<void> {
     ALTER TABLE players ADD COLUMN IF NOT EXISTS is_test boolean NOT NULL DEFAULT false;
     ALTER TABLE matches ADD COLUMN IF NOT EXISTS is_test boolean NOT NULL DEFAULT false;
     ALTER TABLE events ADD COLUMN IF NOT EXISTS is_test boolean NOT NULL DEFAULT false;
+    ALTER TABLE players ADD COLUMN IF NOT EXISTS level int NOT NULL DEFAULT 1;
+    ALTER TABLE players ADD COLUMN IF NOT EXISTS xp int NOT NULL DEFAULT 0;
+    ALTER TABLE players ADD COLUMN IF NOT EXISTS player_stats jsonb NOT NULL DEFAULT '{}'::jsonb;
   `);
   if (ADMIN_PASSWORD) {
     const existing = await pool.query('SELECT id FROM admins WHERE login = $1', [ADMIN_LOGIN]);
@@ -283,6 +304,44 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
     return;
   }
 
+  if (method === 'POST' && path === '/api/profile') {
+    const body = await readBody(req);
+    const deviceId = cleanDeviceId(body.deviceId);
+    if (!deviceId) {
+      sendJson(res, 400, { error: 'bad deviceId' });
+      return;
+    }
+    const nickname = cleanNickname(body.nickname);
+    await ensurePlayer(deviceId, nickname);
+    const raw = (body.profile && typeof body.profile === 'object' ? body.profile : {}) as Record<string, unknown>;
+    const rs = (raw.stats && typeof raw.stats === 'object' ? raw.stats : {}) as Record<string, unknown>;
+    const clampInt = (v: unknown, min: number, max: number, def: number): number => {
+      const n = typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : NaN;
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+    };
+    const totalXp = clampInt(raw.totalXp, 0, MAX_TOTAL_XP, 0);
+    const level = levelFromXp(totalXp);
+    const cleanStats = {
+      speed: clampInt(rs.speed, 1, 10, 1),
+      shot: clampInt(rs.shot, 1, 10, 1),
+      pass: clampInt(rs.pass, 1, 10, 1),
+      stamina: clampInt(rs.stamina, 1, 10, 1),
+    };
+    const clean = {
+      totalXp,
+      stats: cleanStats,
+      matches: clampInt(raw.matches, 0, 1_000_000, 0),
+      wins: clampInt(raw.wins, 0, 1_000_000, 0),
+      goals: clampInt(raw.goals, 0, 10_000_000, 0),
+    };
+    await pool.query(
+      `UPDATE players SET level = $2, xp = $3, player_stats = $4, last_seen = now() WHERE device_id = $1`,
+      [deviceId, level, totalXp, JSON.stringify(clean)],
+    );
+    sendJson(res, 200, { ok: true, level, xp: totalXp });
+    return;
+  }
+
   if (method === 'POST' && path === '/api/admin/login') {
     const body = await readBody(req);
     const login = String(body.login ?? '').trim();
@@ -354,7 +413,7 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
       FROM matches WHERE NOT is_test ORDER BY created_at DESC LIMIT 30
     `);
     const players = await pool.query(`
-      SELECT p.device_id, p.nickname, p.created_at, p.last_seen,
+      SELECT p.device_id, p.nickname, p.created_at, p.last_seen, p.level, p.xp, p.player_stats,
              count(m.id)::int AS matches,
              coalesce(sum(CASE WHEN m.result = 'win' THEN 1 ELSE 0 END), 0)::int AS wins
       FROM players p LEFT JOIN matches m ON m.player_id = p.device_id AND NOT m.is_test
