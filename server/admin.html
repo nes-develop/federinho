@@ -46,6 +46,14 @@
       .row-actions select { width:auto; padding:8px 12px; font-size:13px; }
       .details { color:var(--muted); font-size:12px; }
       .empty { color:var(--muted); font-size:13px; padding:12px 4px; }
+      .server-panel { margin-bottom: 16px; }
+      .server-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+      .srv { background:rgba(255,255,255,.04); border-radius:12px; padding:10px 12px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+      .srv b { display:block; margin-top:4px; color:#fff; font-size:16px; letter-spacing:0; text-transform:none; }
+      .srv small { display:block; margin-top:2px; color:var(--muted); font-size:11px; text-transform:none; letter-spacing:0; }
+      .advice-warn { background:rgba(255,159,67,.2); color:#ffb020; }
+      .advice-ok { background:rgba(74,222,128,.15); color:#74e39b; }
+      .advice-crit { background:rgba(255,99,99,.2); color:#ff9a90; }
     </style>
   </head>
   <body>
@@ -81,6 +89,14 @@
           <div class="stat"><small>Матчей всего</small><b id="tMatches">—</b></div>
           <div class="stat"><small>Матчей сегодня</small><b id="tToday">—</b></div>
           <div class="stat"><small>Новых сегодня</small><b id="tPlayersToday">—</b></div>
+        </div>
+
+        <div class="panel server-panel">
+          <div class="row-actions">
+            <h2 style="margin:0">Сервер</h2>
+            <span id="serverAdvice" class="pill advice-ok">—</span>
+          </div>
+          <div class="server-grid" id="serverGrid"></div>
         </div>
 
         <div class="tabs" role="tablist">
@@ -224,10 +240,49 @@
         }).join('') || '<tr><td colspan="4" class="empty">Событий нет</td></tr>';
       }
 
+      const fmtBytes = (b) => {
+        if (!b) return '—';
+        const gb = b / 1073741824;
+        return gb >= 1 ? `${gb.toFixed(1)} ГБ` : `${Math.round(b / 1048576)} МБ`;
+      };
+      const fmtUptime = (sec) => {
+        const s = Math.round(sec || 0);
+        const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+        return d > 0 ? `${d} д ${h} ч` : h > 0 ? `${h} ч ${m} мин` : `${m} мин`;
+      };
+      function renderSystem(sys, totals) {
+        if (!sys) return;
+        const memUsedPct = sys.mem_total ? Math.round((sys.mem_used / sys.mem_total) * 100) : 0;
+        const diskUsed = sys.disk_total - sys.disk_avail;
+        const diskPct = sys.disk_total ? Math.round((diskUsed / sys.disk_total) * 100) : 0;
+        const availMB = Math.round(sys.mem_available / 1048576);
+        const loadPerCpu = sys.cpu_count ? sys.load1 / sys.cpu_count : sys.load1;
+        const cells = [
+          [`ОЗУ`, `${memUsedPct}%`, `${availMB} МБ свободно из ${fmtBytes(sys.mem_total)}`],
+          [`Диск`, `${diskPct}%`, `${fmtBytes(sys.disk_avail)} свободно из ${fmtBytes(sys.disk_total)}`],
+          [`Load average`, `${sys.load1} / ${sys.load5} / ${sys.load15}`, `${sys.cpu_count} vCPU`],
+          [`Аптайм сервера`, fmtUptime(sys.uptime_sec), `Node: ${fmtBytes(sys.node_rss)} · ${fmtUptime(sys.node_uptime_sec)}`],
+          [`База данных`, totals.db_size || '—', totals.test_players ? `скрыто тестовых игроков: ${totals.test_players}` : 'PostgreSQL, локально'],
+        ];
+        $('serverGrid').innerHTML = cells.map(([k, v, sub]) => `<div class="srv">${k}<b>${escapeHtml(v)}</b><small>${escapeHtml(sub)}</small></div>`).join('');
+        let level = 'ok', msg = 'Нагрузка в норме';
+        if (availMB < 60 || diskPct > 90 || loadPerCpu > 0.8) {
+          level = 'crit';
+          msg = availMB < 60 ? 'Мало свободной ОЗУ — пора на сервер мощнее' : diskPct > 90 ? 'Мало места на диске — пора на сервер с диском больше' : 'Высокая нагрузка CPU — пора на сервер мощнее';
+        } else if (availMB < 100 || diskPct > 80 || loadPerCpu > 0.5) {
+          level = 'warn';
+          msg = 'Нагрузка растёт — присмотрись к серверу мощнее (ОЗУ/диск)';
+        }
+        const adv = $('serverAdvice');
+        adv.textContent = msg;
+        adv.className = 'pill ' + (level === 'crit' ? 'advice-crit' : level === 'warn' ? 'advice-warn' : 'advice-ok');
+      }
+
       function renderSummary() {
         const d = summaryData;
         if (!d) return;
         const t = d.totals;
+        renderSystem(d.system, t);
         $('tPlayers').textContent = t.players;
         $('tActive').textContent = t.active_24h;
         $('tMatches').textContent = t.matches;

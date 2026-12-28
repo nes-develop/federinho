@@ -3,7 +3,8 @@
  * Стек: Node.js + TypeScript + PostgreSQL (pg), без тяжёлых фреймворков.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statfsSync } from 'node:fs';
+import os from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { Pool } from 'pg';
@@ -74,14 +75,16 @@ async function ensureSchema(): Promise<void> {
       difficulty text NOT NULL DEFAULT 'medium',
       completed boolean NOT NULL DEFAULT true,
       stats jsonb NOT NULL DEFAULT '{}'::jsonb,
-      created_at timestamptz NOT NULL DEFAULT now()
+      created_at timestamptz NOT NULL DEFAULT now(),
+      is_test boolean NOT NULL DEFAULT false
     );
     CREATE TABLE IF NOT EXISTS events (
       id bigserial PRIMARY KEY,
       player_id text,
       type text NOT NULL,
       payload jsonb NOT NULL DEFAULT '{}'::jsonb,
-      created_at timestamptz NOT NULL DEFAULT now()
+      created_at timestamptz NOT NULL DEFAULT now(),
+      is_test boolean NOT NULL DEFAULT false
     );
     CREATE TABLE IF NOT EXISTS admins (
       id bigserial PRIMARY KEY,
@@ -98,6 +101,9 @@ async function ensureSchema(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_matches_created ON matches(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_events_player ON events(player_id);
+    ALTER TABLE players ADD COLUMN IF NOT EXISTS is_test boolean NOT NULL DEFAULT false;
+    ALTER TABLE matches ADD COLUMN IF NOT EXISTS is_test boolean NOT NULL DEFAULT false;
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS is_test boolean NOT NULL DEFAULT false;
   `);
   if (ADMIN_PASSWORD) {
     const existing = await pool.query('SELECT id FROM admins WHERE login = $1', [ADMIN_LOGIN]);
@@ -162,15 +168,21 @@ function cleanDeviceId(value: unknown): string | null {
   return id;
 }
 
-async function ensurePlayer(deviceId: string, nickname: string): Promise<void> {
+function isTestDevice(deviceId: string): boolean {
+  return /^(loadtest|bench|test)-/i.test(deviceId);
+}
+
+async function ensurePlayer(deviceId: string, nickname: string): Promise<boolean> {
+  const test = isTestDevice(deviceId);
   await pool.query(
-    `INSERT INTO players (device_id, nickname, last_seen)
-     VALUES ($1, $2, now())
+    `INSERT INTO players (device_id, nickname, last_seen, is_test)
+     VALUES ($1, $2, now(), $3)
      ON CONFLICT (device_id) DO UPDATE SET
        nickname = CASE WHEN $2 <> '' THEN $2 ELSE players.nickname END,
        last_seen = now()`,
-    [deviceId, nickname || 'Игрок'],
+    [deviceId, nickname || 'Игрок', test],
   );
+  return test;
 }
 
 function parseCookies(req: IncomingMessage): Record<string, string> {
@@ -217,18 +229,17 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
       return;
     }
     const nickname = cleanNickname(body.nickname);
-    await ensurePlayer(deviceId, nickname);
+    const isTest = await ensurePlayer(deviceId, nickname);
     const events = Array.isArray(body.events) ? body.events.slice(0, 100) : [];
     for (const ev of events) {
       if (!ev || typeof ev !== 'object') continue;
       const e = ev as { type?: unknown; payload?: unknown };
       if (typeof e.type !== 'string' || e.type.length > 64) continue;
       const payload = e.payload && typeof e.payload === 'object' ? e.payload : {};
-      await pool.query('INSERT INTO events (player_id, type, payload) VALUES ($1, $2, $3)', [
-        deviceId,
-        e.type,
-        JSON.stringify(payload),
-      ]);
+      await pool.query(
+        'INSERT INTO events (player_id, type, payload, is_test) VALUES ($1, $2, $3, $4)',
+        [deviceId, e.type, JSON.stringify(payload), isTest],
+      );
     }
     sendJson(res, 200, { ok: true, accepted: events.length });
     return;
@@ -243,7 +254,7 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
     }
     const match = (body.match ?? {}) as Record<string, unknown>;
     const nickname = cleanNickname(body.nickname) || cleanNickname(match.nickname) || 'Игрок';
-    await ensurePlayer(deviceId, nickname);
+    const isTest = await ensurePlayer(deviceId, nickname);
     const scoreFor = Math.max(0, Math.min(99, Number(match.scoreFor) || 0));
     const scoreAgainst = Math.max(0, Math.min(99, Number(match.scoreAgainst) || 0));
     const result = scoreFor > scoreAgainst ? 'win' : scoreFor < scoreAgainst ? 'loss' : 'draw';
@@ -251,8 +262,8 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
     await pool.query(
       `INSERT INTO matches
         (player_id, nickname, opponent_type, score_for, score_against, result, duration,
-         stadium_id, formation, difficulty, completed, stats)
-       VALUES ($1,$2,'ai',$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+         stadium_id, formation, difficulty, completed, stats, is_test)
+       VALUES ($1,$2,'ai',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [
         deviceId,
         nickname,
@@ -265,6 +276,7 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
         String(match.difficulty ?? 'medium').slice(0, 16),
         match.completed !== false,
         JSON.stringify(stats),
+        isTest,
       ],
     );
     sendJson(res, 200, { ok: true });
@@ -327,40 +339,83 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): P
     }
     const totals = await pool.query(`
       SELECT
-        (SELECT count(*) FROM players)::int AS players,
-        (SELECT count(*) FROM players WHERE created_at >= date_trunc('day', now()))::int AS players_today,
-        (SELECT count(*) FROM players WHERE last_seen >= now() - interval '24 hours')::int AS active_24h,
-        (SELECT count(*) FROM matches)::int AS matches,
-        (SELECT count(*) FROM matches WHERE created_at >= date_trunc('day', now()))::int AS matches_today,
-        (SELECT count(*) FROM events)::int AS events
+        (SELECT count(*) FROM players WHERE NOT is_test)::int AS players,
+        (SELECT count(*) FROM players WHERE NOT is_test AND created_at >= date_trunc('day', now()))::int AS players_today,
+        (SELECT count(*) FROM players WHERE NOT is_test AND last_seen >= now() - interval '24 hours')::int AS active_24h,
+        (SELECT count(*) FROM matches WHERE NOT is_test)::int AS matches,
+        (SELECT count(*) FROM matches WHERE NOT is_test AND created_at >= date_trunc('day', now()))::int AS matches_today,
+        (SELECT count(*) FROM events WHERE NOT is_test)::int AS events,
+        (SELECT count(*) FROM players WHERE is_test)::int AS test_players,
+        pg_size_pretty(pg_database_size(current_database())) AS db_size
     `);
     const matches = await pool.query(`
       SELECT nickname, score_for, score_against, result, duration, stadium_id, formation,
              difficulty, completed, created_at
-      FROM matches ORDER BY created_at DESC LIMIT 30
+      FROM matches WHERE NOT is_test ORDER BY created_at DESC LIMIT 30
     `);
     const players = await pool.query(`
       SELECT p.device_id, p.nickname, p.created_at, p.last_seen,
              count(m.id)::int AS matches,
              coalesce(sum(CASE WHEN m.result = 'win' THEN 1 ELSE 0 END), 0)::int AS wins
-      FROM players p LEFT JOIN matches m ON m.player_id = p.device_id
+      FROM players p LEFT JOIN matches m ON m.player_id = p.device_id AND NOT m.is_test
+      WHERE NOT p.is_test
       GROUP BY p.device_id ORDER BY p.last_seen DESC LIMIT 100
     `);
     const events = await pool.query(`
       SELECT e.type, e.player_id, p.nickname, e.payload, e.created_at
       FROM events e LEFT JOIN players p ON p.device_id = e.player_id
-      ORDER BY e.id DESC LIMIT 60
+      WHERE NOT e.is_test
+      ORDER BY e.id DESC LIMIT 80
     `);
     sendJson(res, 200, {
       totals: totals.rows[0],
       matches: matches.rows,
       players: players.rows,
       events: events.rows,
+      system: getSystemInfo(),
     });
     return;
   }
 
   sendJson(res, 404, { error: 'not found' });
+}
+
+function getSystemInfo(): Record<string, unknown> {
+  let memTotal = os.totalmem();
+  let memAvailable = os.freemem();
+  try {
+    const mi = readFileSync('/proc/meminfo', 'utf8');
+    const mt = mi.match(/^MemTotal:\s+(\d+)/m);
+    const ma = mi.match(/^MemAvailable:\s+(\d+)/m);
+    if (mt) memTotal = Number(mt[1]) * 1024;
+    if (ma) memAvailable = Number(ma[1]) * 1024;
+  } catch {
+    // не Linux — используем os
+  }
+  let diskTotal = 0;
+  let diskAvail = 0;
+  try {
+    const st = statfsSync('/');
+    diskTotal = Number(st.blocks) * Number(st.bsize);
+    diskAvail = Number(st.bavail) * Number(st.bsize);
+  } catch {
+    // ignore
+  }
+  const [load1, load5, load15] = os.loadavg();
+  return {
+    cpu_count: os.cpus().length,
+    load1: Math.round(load1 * 100) / 100,
+    load5: Math.round(load5 * 100) / 100,
+    load15: Math.round(load15 * 100) / 100,
+    mem_total: memTotal,
+    mem_available: memAvailable,
+    mem_used: memTotal - memAvailable,
+    disk_total: diskTotal,
+    disk_avail: diskAvail,
+    uptime_sec: Math.round(os.uptime()),
+    node_rss: process.memoryUsage().rss,
+    node_uptime_sec: Math.round(process.uptime()),
+  };
 }
 
 const server = createServer((req, res) => {
