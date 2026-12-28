@@ -47,6 +47,7 @@ interface LocalStore {
   nickname: string | null;
   difficulty: Difficulty;
   stadiumId: string;
+  scheme: string;
   matches: MatchRecord[];
   events: LoggedEvent[];
 }
@@ -69,6 +70,7 @@ function freshStore(): LocalStore {
     nickname: null,
     difficulty: 'medium',
     stadiumId: 'veb-arena',
+    scheme: '2-2-2',
     matches: [],
     events: [],
   };
@@ -109,6 +111,7 @@ function readStore(): LocalStore {
       difficulty: isDifficulty(parsed.difficulty) ? parsed.difficulty : 'medium',
       stadiumId:
         typeof parsed.stadiumId === 'string' && parsed.stadiumId ? parsed.stadiumId : 'veb-arena',
+      scheme: typeof parsed.scheme === 'string' && parsed.scheme ? parsed.scheme : '2-2-2',
       matches: Array.isArray(parsed.matches) ? parsed.matches : [],
       events: Array.isArray(parsed.events) ? parsed.events : [],
     };
@@ -155,6 +158,16 @@ export function getStadiumId(): string {
 export function setStadiumId(id: string): void {
   const store = readStore();
   store.stadiumId = id;
+  writeStore(store);
+}
+
+export function getScheme(): string {
+  return readStore().scheme;
+}
+
+export function setScheme(id: string): void {
+  const store = readStore();
+  store.scheme = id;
   writeStore(store);
 }
 

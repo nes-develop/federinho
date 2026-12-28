@@ -7,7 +7,7 @@ import { DEFAULT_STADIUM_ID, STADIUMS, STADIUM_LIST, type StadiumTheme } from '.
 import {
   DIFFICULTY_NAMES,
   FIXED_DT,
-  FORMATION_NAME,
+  SCHEME_LIST,
   TACTIC_NAMES,
   TEAM_SIZE,
   abandonMatch,
@@ -19,6 +19,7 @@ import {
   startTrainingPenalty,
   step,
   type Difficulty,
+  type SchemeId,
   type SimState,
   type TrainingObjectiveId,
 } from './sim';
@@ -27,6 +28,7 @@ import {
   downloadLog,
   getDifficulty,
   getLogSummary,
+  getScheme,
   getStadiumId,
   getNickname,
   logEvent,
@@ -34,6 +36,7 @@ import {
   logMatchStart,
   setDifficulty,
   setNickname,
+  setScheme,
   setStadiumId,
   type MatchRecord,
 } from './storage';
@@ -213,6 +216,11 @@ app.innerHTML = `
             <label class="field-label" for="stadium-select">Стадион</label>
             <select id="stadium-select" class="stadium-select"></select>
             <p class="field-hint" id="stadium-hint"></p>
+          </div>
+          <div class="difficulty-block">
+            <label class="field-label" for="scheme-select">Схема</label>
+            <select id="scheme-select" class="stadium-select"></select>
+            <p class="field-hint" id="scheme-hint"></p>
           </div>
           <p class="field-error" id="name-error" role="alert"></p>
           <button type="submit" class="btn btn-primary btn-big">Начать матч ⚽</button>
@@ -441,6 +449,28 @@ stadiumSelect.addEventListener('change', () => {
 });
 updateStadiumUi();
 
+const schemeSelect = $<HTMLSelectElement>('#scheme-select');
+const schemeHint = $<HTMLElement>('#scheme-hint');
+let selectedScheme: SchemeId = (SCHEME_LIST.find((s) => s.id === getScheme())?.id ?? '2-2-2') as SchemeId;
+for (const sc of SCHEME_LIST) {
+  const opt = document.createElement('option');
+  opt.value = sc.id;
+  opt.textContent = sc.title;
+  schemeSelect.appendChild(opt);
+}
+function updateSchemeUi(): void {
+  schemeSelect.value = selectedScheme;
+  const sc = SCHEME_LIST.find((x) => x.id === selectedScheme) ?? SCHEME_LIST[0];
+  schemeHint.textContent = sc ? `${sc.title}: ${sc.desc}.` : '';
+}
+schemeSelect.addEventListener('change', () => {
+  const v = schemeSelect.value as SchemeId;
+  selectedScheme = SCHEME_LIST.some((x) => x.id === v) ? v : '2-2-2';
+  setScheme(selectedScheme);
+  updateSchemeUi();
+});
+updateSchemeUi();
+
 function updateDifficultyUi(): void {
   difficultyButtons.forEach((btn) => {
     const active = btn.dataset.difficulty === selectedDifficulty;
@@ -474,6 +504,7 @@ const isTouchDevice = (): boolean => {
 if (isTouchDevice()) document.body.classList.add('touch-device');
 
 let activeStadium: StadiumTheme = STADIUMS[DEFAULT_STADIUM_ID]!;
+let activeScheme: SchemeId = '2-2-2';
 
 let screen: ScreenName = 'menu';
 let sim: SimState | null = null;
@@ -535,6 +566,8 @@ function showScreen(next: ScreenName): void {
     updateDifficultyUi();
     selectedStadiumId = STADIUMS[getStadiumId()] ? getStadiumId() : DEFAULT_STADIUM_ID;
     updateStadiumUi();
+    selectedScheme = (SCHEME_LIST.find((s) => s.id === getScheme())?.id ?? '2-2-2') as SchemeId;
+    updateSchemeUi();
     if (!isTouchDevice()) setTimeout(() => nameInput.focus(), 40);
   }
 }
@@ -631,9 +664,11 @@ function startMatch(nickname: string): void {
   trainingCompleteOverlay.classList.add('hidden');
   btnAbandon.textContent = 'Завершить матч';
   activeStadium = STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!;
+  activeScheme = selectedScheme;
   sim = createMatch({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
     difficulty: selectedDifficulty,
+    scheme: selectedScheme,
   });
   matchLogged = false;
   abandonedFlag = false;
@@ -651,7 +686,7 @@ function startMatch(nickname: string): void {
   logMatchStart({
     nickname,
     stadiumId: activeStadium.id,
-    formation: FORMATION_NAME,
+    formation: selectedScheme,
     mode: 'ai',
     difficulty: selectedDifficulty,
   });
@@ -730,6 +765,7 @@ function startTraining(section: TrainingSection = 'attack'): void {
   trainingFreekickWait = 0;
   trainingFreekickWasShot = false;
   activeStadium = STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!;
+  activeScheme = '2-2-2';
   const s = createTraining({
     seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0,
   });
@@ -1019,7 +1055,7 @@ function finalizeMatch(abandoned: boolean): void {
     result,
     duration: Math.round(sim.elapsed * 10) / 10,
     stadiumId: activeStadium.id,
-    formation: FORMATION_NAME,
+    formation: activeScheme,
     difficulty: selectedDifficulty,
     completed: !abandoned,
     stats: {
