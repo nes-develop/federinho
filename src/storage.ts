@@ -10,7 +10,9 @@ import {
   addTrainingXp,
   defaultProfile,
   normalizeProfile,
+  resetStats as resetStatsPure,
   spendPoint,
+  statSpent,
   type PlayerProfile,
   type StatId,
   type XpAward,
@@ -317,6 +319,14 @@ export function getLogSummary(): { matches: number; events: number } {
 
 export function getProfile(): PlayerProfile {
   return normalizeProfile(readStore().profile);
+}
+
+export function resetPlayerSkills(): PlayerProfile {
+  const before = getProfile();
+  if (statSpent(before.stats) === 0) return before;
+  const profile = saveProfile(resetStatsPure(before));
+  logEvent('stats_reset', { points_returned: statSpent(before.stats) });
+  return profile;
 }
 
 function saveProfile(profile: PlayerProfile): PlayerProfile {

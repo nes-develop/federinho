@@ -160,3 +160,27 @@ describe('v0.4 «Мой игрок»: уровни и опыт', () => {
     expect(normalizeProfile(null)).toMatchObject({ totalXp: 0, stats: { speed: 1, shot: 1, pass: 1, stamina: 1 } });
   });
 });
+
+describe('v0.4: сброс навыков', () => {
+  it('возвращает все характеристики к 1 и все потраченные очки, сохраняя уровень', async () => {
+    const { resetStats } = await import('./player');
+    const base = defaultProfile();
+    const totalXp = 260; // уровень 3 → 4 очка
+    const built = {
+      ...base,
+      totalXp,
+      matches: 3,
+      wins: 2,
+      goals: 5,
+      stats: { speed: 3, shot: 2, pass: 1, stamina: 1 },
+    };
+    expect(availablePoints(built.totalXp, built.stats)).toBe(1);
+    const reset = resetStats(built);
+    expect(reset.stats).toEqual({ speed: 1, shot: 1, pass: 1, stamina: 1 });
+    expect(reset.totalXp).toBe(totalXp);
+    expect(reset.matches).toBe(3);
+    expect(reset.wins).toBe(2);
+    expect(reset.goals).toBe(5);
+    expect(availablePoints(reset.totalXp, reset.stats)).toBe(4);
+  });
+});

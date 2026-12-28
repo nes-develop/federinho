@@ -343,6 +343,11 @@ export function spendPoint(
   return { ok: true, profile: next, reason: null };
 }
 
+/** Сбрасывает все характеристики к 1, возвращая потраченные очки (уровень и опыт сохраняются). */
+export function resetStats(profile: PlayerProfile): PlayerProfile {
+  return { ...profile, stats: defaultStats() };
+}
+
 /** Человекочитаемое описание бонуса характеристики (для экрана «Мой игрок»). */
 export function statBonusText(stat: StatId, value: number): string {
   const pts = Math.max(0, value - 1);
