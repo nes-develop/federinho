@@ -1,0 +1,46 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Вариант Б — 3D/WebGL (Three.js)</title>
+<style>html,body{margin:0;height:100%;background:#07101f;overflow:hidden;font-family:system-ui,sans-serif}#hud{position:fixed;left:0;right:0;bottom:18px;text-align:center;color:#fff;font:700 14px system-ui;text-shadow:0 2px 6px #000}</style></head><body><div id="hud">Вариант Б · 3D/WebGL прототип (Three.js) — низкополигональные стройные футболисты</div>
+<script type="module">
+import * as THREE from 'three';
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color('#081527');scene.fog=new THREE.Fog('#081527',70,130);
+const camera=new THREE.PerspectiveCamera(42,innerWidth/innerHeight,0.1,300);camera.position.set(0,34,36);camera.lookAt(0,0,2);
+scene.add(new THREE.HemisphereLight('#dfefff','#1f3a2a',1.2));
+const sun=new THREE.DirectionalLight('#fff4dd',2.2);sun.position.set(-22,38,18);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-35;sun.shadow.camera.right=35;sun.shadow.camera.top=35;sun.shadow.camera.bottom=-35;scene.add(sun);
+function pitchTexture(){const c=document.createElement('canvas');c.width=1200;c.height=800;const x=c.getContext('2d');for(let i=0;i<10;i++){x.fillStyle=i%2?'#2f9355':'#2a844c';x.fillRect(i*120,0,120,800);}x.fillStyle='rgba(255,255,255,.08)';for(let i=0;i<2500;i++)x.fillRect(Math.random()*1200,Math.random()*800,2,2);x.strokeStyle='#f4f8f2';x.lineWidth=6;x.strokeRect(20,20,1160,760);x.beginPath();x.moveTo(600,20);x.lineTo(600,780);x.stroke();x.beginPath();x.arc(600,400,95,0,7);x.stroke();x.strokeRect(20,220,170,360);x.strokeRect(1010,220,170,360);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t;}
+const pitch=new THREE.Mesh(new THREE.PlaneGeometry(68,46),new THREE.MeshStandardMaterial({map:pitchTexture(),roughness:.95}));pitch.rotation.x=-Math.PI/2;pitch.receiveShadow=true;scene.add(pitch);
+// трибуны
+const standMat=new THREE.MeshStandardMaterial({color:'#17335f',roughness:.8});
+for(const [w,d,px,pz] of [[76,7,0,-27.5],[76,7,0,29.5],[7,48,-39,1],[7,48,39,1]]){const m=new THREE.Mesh(new THREE.BoxGeometry(w,4.5,d),standMat);m.position.set(px,2.25,pz);m.receiveShadow=true;m.castShadow=true;scene.add(m);}
+// бортики
+const boardMat=new THREE.MeshStandardMaterial({color:'#0d1a33',roughness:.6});for(const [w,d,px,pz] of [[68,0.4,0,-23.3],[68,0.4,0,24.3],[0.4,46,-34.6,0],[0.4,46,34.6,0]]){const m=new THREE.Mesh(new THREE.BoxGeometry(w,1.1,d),boardMat);m.position.set(px,.55,pz);scene.add(m);}
+function makePlayer(c1,c2,num,x,z){const g=new THREE.Group();const kit=new THREE.MeshStandardMaterial({color:c1,roughness:.65});const kit2=new THREE.MeshStandardMaterial({color:c2,roughness:.65});const skin=new THREE.MeshStandardMaterial({color:'#eab68f',roughness:.7});const hair=new THREE.MeshStandardMaterial({color:'#2f1b12',roughness:.9});const boot=new THREE.MeshStandardMaterial({color:'#151b24',roughness:.5});
+  // торс — слегка приплюснутая капсула
+  const torso=new THREE.Mesh(new THREE.CapsuleGeometry(0.28,0.5,6,12),kit);torso.position.y=1.25;torso.scale.set(1,1,0.82);torso.castShadow=true;g.add(torso);
+  const stripe=new THREE.Mesh(new THREE.CapsuleGeometry(0.285,0.5,4,12,0,6),kit2);stripe.position.set(0.05,1.25,0.02);stripe.scale.set(0.45,1,0.84);stripe.rotation.y=0.2;g.add(stripe);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(0.23,16,14),skin);head.position.y=1.98;head.castShadow=true;g.add(head);
+  const hairMesh=new THREE.Mesh(new THREE.SphereGeometry(0.24,16,12,0,Math.PI*2,0,Math.PI*0.55),hair);hairMesh.position.y=2.0;g.add(hairMesh);
+  for(const s of [-1,1]){
+    const leg=new THREE.Mesh(new THREE.CapsuleGeometry(0.11,0.62,4,10),skin);leg.position.set(s*0.14,0.55,s*0.06);leg.rotation.x=s*0.15;leg.castShadow=true;g.add(leg);
+    const sock=new THREE.Mesh(new THREE.CapsuleGeometry(0.115,0.36,4,10),kit2);sock.position.set(s*0.14,0.35,s*0.1);sock.rotation.x=s*0.15;sock.castShadow=true;g.add(sock);
+    const foot=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.1,0.34),boot);foot.position.set(s*0.14,0.06,s*0.16);foot.castShadow=true;g.add(foot);
+    const arm=new THREE.Mesh(new THREE.CapsuleGeometry(0.085,0.46,4,8),skin);arm.position.set(s*0.42,1.3,0);arm.rotation.z=s*0.22;arm.castShadow=true;g.add(arm);
+    const sleeve=new THREE.Mesh(new THREE.SphereGeometry(0.15,10,8),kit);sleeve.position.set(s*0.34,1.55,0);g.add(sleeve);
+  }
+  // номер-точка на спине (без текста)
+  const numMesh=new THREE.Mesh(new THREE.CircleGeometry(0.13,12),new THREE.MeshBasicMaterial({color:'#ffffff'}));numMesh.position.set(0,1.3,-0.235);numMesh.rotation.y=Math.PI;g.add(numMesh);
+  g.position.set(x,0,z);g.rotation.y=Math.random()*Math.PI;g.userData.baseY=0;g.userData.phase=Math.random()*6;return g;}
+const red='#e3263c',blue='#1a3f8f',azul='#2b6be0',garnet='#7a1745';
+const defs=[[red,blue,-8,2],[red,blue,-15,-7],[red,blue,-15,9],[red,blue,-3,-10],[red,blue,-3,10],[red,blue,5,-6],[red,blue,5,6],[azul,garnet,8,-2],[azul,garnet,15,7],[azul,garnet,15,-9],[azul,garnet,4,9],[azul,garnet,4,-9],[azul,garnet,-5,5],[azul,garnet,-5,-5]];
+const players=defs.map(d=>{const p=makePlayer(...d);scene.add(p);return p;});
+// вратари
+const gk1=makePlayer('#f4b942','#9a6a0c',0,-31,0);scene.add(gk1);const gk2=makePlayer('#1f9e7a','#0d5f48',0,31,0);scene.add(gk2);
+// ворота
+const postMat=new THREE.MeshStandardMaterial({color:'#ffffff',roughness:.35});for(const side of [-1,1]){for(const zz of [-3.3,3.3]){const post=new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.09,2.2,10),postMat);post.position.set(side*34,1.1,zz);post.castShadow=true;scene.add(post);}const bar=new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.09,6.6,10),postMat);bar.rotation.x=Math.PI/2;bar.position.set(side*34,2.2,0);scene.add(bar);}
+// мяч
+const ball=new THREE.Mesh(new THREE.SphereGeometry(0.3,18,16),new THREE.MeshStandardMaterial({color:'#fff',roughness:.4}));ball.position.set(0.8,0.3,0);ball.castShadow=true;scene.add(ball);
+// HUD
+const h=document.createElement('div');h.style.cssText='position:fixed;top:14px;left:50%;transform:translateX(-50%);background:rgba(7,16,31,.86);border:1px solid rgba(255,255,255,.16);border-radius:16px;padding:8px 28px;color:#fff;font:900 26px system-ui;text-align:center';h.innerHTML='0 : 0<div style="font:600 11px system-ui;color:#b8c8da">1-й тайм · 1:30</div>';document.body.appendChild(h);
+function animate(t){for(const p of players){p.position.y=Math.abs(Math.sin(t/300+p.userData.phase))*0.05;p.rotation.y=Math.PI*0.85+Math.sin(t/900+p.userData.phase)*0.25;}renderer.render(scene,camera);requestAnimationFrame(animate);}requestAnimationFrame(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script></body></html>

@@ -1472,3 +1472,20 @@ kbd {
   background: #12243f;
   color: #fff;
 }
+
+.mobile-stub {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.mobile-stub .logo-ball {
+  font-size: 52px;
+  margin-bottom: 4px;
+}
+
+.mobile-stub .btn {
+  margin-top: 10px;
+}

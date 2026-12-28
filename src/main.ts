@@ -41,7 +41,7 @@ import {
   type MatchRecord,
 } from './storage';
 
-type ScreenName = 'menu' | 'modes' | 'name' | 'match' | 'result';
+type ScreenName = 'menu' | 'modes' | 'name' | 'match' | 'result' | 'mobile';
 
 const APP_VERSION = '0.3.0';
 
@@ -309,6 +309,16 @@ app.innerHTML = `
     </section>
 
     <section class="screen" id="screen-result"></section>
+
+    <section class="screen" id="screen-mobile">
+      <div class="panel-page narrow mobile-stub">
+        <div class="logo-ball" aria-hidden="true">📱</div>
+        <h2>Federinho на телефоне — скоро</h2>
+        <p class="page-sub">Пока игра рассчитана на компьютер: клавиатура и большой экран. Открой ссылку на ПК или ноутбуке — и погнали!</p>
+        <p class="page-sub">Мобильная версия уже в планах (тач-управление в бете).</p>
+        <button class="btn" id="btn-mobile-beta">Всё равно попробовать (бета)</button>
+      </div>
+    </section>
 
     <div class="overlay hidden" id="modal-overlay" role="dialog" aria-modal="true">
       <div class="modal-card">
@@ -1334,8 +1344,19 @@ if (import.meta.env.DEV) {
   };
 }
 
+const isMobileDevice = (() => {
+  try {
+    const ua = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    return ua || (coarse && window.innerWidth < 820);
+  } catch {
+    return false;
+  }
+})();
+$('#btn-mobile-beta').addEventListener('click', () => showScreen('menu'));
+
 logEvent('session_start', { version: APP_VERSION });
-showScreen('menu');
+showScreen(isMobileDevice ? 'mobile' : 'menu');
 void flushOutbox();
 setInterval(() => void flushOutbox(), 5000);
 window.addEventListener('online', () => void flushOutbox());
