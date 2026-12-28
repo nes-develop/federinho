@@ -1009,4 +1009,56 @@ describe('sim v0.2: фолы, стандарты, прицел и трениро
     expect(s.phase).toBe('playing');
     expect(s.active).toBe(s.restart?.taker);
   });
+
+  it('J контекстная: при владении — навес в штрафную, при обороне — подкат', () => {
+    const s = startLive(601);
+    s.restart = null;
+    for (const q of s.players) {
+      if (q.id === s.active) continue;
+      q.x = q.team === 1 ? 54 : 12;
+      q.y = 5 + (q.id % 5) * 6;
+      q.vx = 0;
+      q.vy = 0;
+    }
+    const p = s.players[s.active];
+    p.x = 30;
+    p.y = 20;
+    p.dirX = 1;
+    p.dirY = 0;
+    const mate = s.players[5];
+    mate.x = 46;
+    mate.y = 15;
+    s.ball.x = 30.8;
+    s.ball.y = 20;
+    s.ball.vx = 0;
+    s.ball.vy = 0;
+    s.ball.owner = p.id;
+    s.ball.ownerTime = 1;
+    step(s, { ...emptyInput(), slide: true });
+    expect(p.slideTimer).toBe(0);
+    expect(s.events.some((e) => e.type === 'pass' && e.cross === true)).toBe(true);
+    expect(s.ball.overWallTimer).toBeGreaterThan(0.2);
+    expect(s.ball.owner).toBeNull();
+    expect(Math.abs(s.ball.vy)).toBeGreaterThan(2); // навес на дальнюю штангу
+
+    const d = startLive(602);
+    d.restart = null;
+    const opp = d.players[TEAM_SIZE + 5];
+    opp.x = 30;
+    opp.y = 20;
+    const act = d.players[d.active];
+    act.x = 27.5;
+    act.y = 20;
+    act.dirX = 1;
+    act.dirY = 0;
+    d.ball.x = 30.8;
+    d.ball.y = 20;
+    d.ball.vx = 0;
+    d.ball.vy = 0;
+    d.ball.owner = opp.id;
+    d.ball.ownerTime = 1;
+    step(d, { ...emptyInput(), slide: true });
+    expect(act.slideTimer).toBeGreaterThan(0);
+    expect(d.events.some((e) => e.type === 'pass' && e.cross === true)).toBe(false);
+  });
 });
