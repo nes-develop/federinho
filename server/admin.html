@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Federinho — админка</title>
     <style>
-      :root { --bg:#07101f; --panel:#101f36; --line:rgba(255,255,255,.12); --text:#f3f7fb; --muted:#9fb3ca; --yellow:#ffd23f; --red:#e3263c; --green:#4ade80; }
+      :root { --bg:#07101f; --panel:#101f36; --line:rgba(255,255,255,.12); --text:#f3f7fb; --muted:#9fb3ca; --yellow:#ffd23f; --red:#e3263c; }
       * { box-sizing: border-box; }
       body { margin:0; font-family:'Segoe UI', system-ui, -apple-system, Arial, sans-serif; background:radial-gradient(circle at 15% 10%, #241226, transparent 45%), radial-gradient(circle at 85% 90%, #0d3a2b, transparent 45%), var(--bg); color:var(--text); min-height:100vh; }
       .wrap { max-width:1180px; margin:0 auto; padding:24px 18px 60px; }
@@ -14,9 +14,10 @@
       .muted { color:var(--muted); font-size:13px; }
       .login-card { max-width:380px; margin:12vh auto 0; background:rgba(16,31,54,.92); border:1px solid var(--line); border-radius:22px; padding:26px; box-shadow:0 24px 60px rgba(0,0,0,.45); }
       label { display:block; font-size:12px; color:var(--muted); margin:12px 0 5px; text-transform:uppercase; letter-spacing:.06em; }
-      input { width:100%; padding:12px 14px; border-radius:12px; border:1px solid rgba(255,255,255,.2); background:rgba(255,255,255,.07); color:#fff; font-size:16px; }
-      button { margin-top:16px; width:100%; padding:13px 18px; border-radius:12px; border:0; background:linear-gradient(135deg,#ff5340,#c81e2f); color:#fff; font-weight:800; font-size:15px; cursor:pointer; }
-      button.ghost { background:rgba(255,255,255,.08); border:1px solid var(--line); width:auto; margin:0; padding:9px 14px; font-size:13px; }
+      input, select { width:100%; padding:12px 14px; border-radius:12px; border:1px solid rgba(255,255,255,.2); background:rgba(255,255,255,.07); color:#fff; font-size:16px; }
+      button.primary { margin-top:16px; width:100%; padding:13px 18px; border-radius:12px; border:0; background:linear-gradient(135deg,#ff5340,#c81e2f); color:#fff; font-weight:800; font-size:15px; cursor:pointer; }
+      button.ghost { background:rgba(255,255,255,.08); border:1px solid var(--line); color:#fff; border-radius:12px; padding:9px 14px; font-size:13px; font-weight:700; cursor:pointer; }
+      button.ghost:hover { background:rgba(255,255,255,.14); }
       .err { color:#ff9a90; font-size:13px; min-height:18px; margin-top:10px; }
       .hidden { display:none !important; }
       .top { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:18px; flex-wrap:wrap; }
@@ -25,13 +26,14 @@
       .stat { background:rgba(16,31,54,.9); border:1px solid var(--line); border-radius:16px; padding:14px 16px; }
       .stat b { display:block; font-size:30px; line-height:1.1; margin-top:4px; }
       .stat small { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.07em; }
-      .grid { display:grid; grid-template-columns:1.25fr 1fr; gap:16px; align-items:start; }
-      @media (max-width: 900px) { .grid { grid-template-columns:1fr; } }
+      .tabs { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; }
+      .tab { background:rgba(255,255,255,.06); border:1px solid var(--line); color:#cfdcea; border-radius:999px; padding:9px 16px; font-size:13px; font-weight:700; cursor:pointer; }
+      .tab.active { background:var(--yellow); border-color:var(--yellow); color:#1c1606; }
       .panel { background:rgba(16,31,54,.9); border:1px solid var(--line); border-radius:18px; padding:16px; overflow:auto; }
       .panel h2 { margin:0 0 10px; font-size:16px; }
       table { width:100%; border-collapse:collapse; font-size:13px; }
-      th { text-align:left; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.06em; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
-      td { padding:8px; border-bottom:1px solid rgba(255,255,255,.06); vertical-align:top; white-space:nowrap; }
+      th { text-align:left; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.06em; padding:7px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+      td { padding:9px 8px; border-bottom:1px solid rgba(255,255,255,.06); vertical-align:middle; }
       tr:last-child td { border-bottom:0; }
       .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:800; }
       .win { background:rgba(74,222,128,.15); color:#74e39b; }
@@ -40,19 +42,23 @@
       .nick { font-weight:700; }
       .mono { font-family:ui-monospace, Menlo, monospace; font-size:12px; color:var(--muted); }
       .tag { color:var(--yellow); font-size:11px; font-weight:700; }
+      .row-actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+      .row-actions select { width:auto; padding:8px 12px; font-size:13px; }
+      .details { color:var(--muted); font-size:12px; }
+      .empty { color:var(--muted); font-size:13px; padding:12px 4px; }
     </style>
   </head>
   <body>
     <div class="wrap">
       <div id="loginView" class="login-card">
         <h1>Federinho <span>· админка</span></h1>
-        <p class="muted">Только для администратора. Данные: игроки, матчи, события.</p>
+        <p class="muted">Только для администратора: игроки, матчи и статистика.</p>
         <form id="loginForm">
           <label for="login">Логин</label>
           <input id="login" autocomplete="username" required />
           <label for="password">Пароль</label>
           <input id="password" type="password" autocomplete="current-password" required />
-          <button type="submit">Войти</button>
+          <button class="primary" type="submit">Войти</button>
           <div id="loginErr" class="err"></div>
         </form>
       </div>
@@ -77,50 +83,98 @@
           <div class="stat"><small>Новых сегодня</small><b id="tPlayersToday">—</b></div>
         </div>
 
-        <div class="grid">
-          <div>
-            <div class="panel" style="margin-bottom:16px">
-              <h2>Последние матчи</h2>
-              <table>
-                <thead><tr><th>Когда</th><th>Игрок</th><th>Счёт</th><th>Стадион</th><th>Схема</th><th>Сложн.</th><th>Время</th></tr></thead>
-                <tbody id="matchesBody"></tbody>
-              </table>
-            </div>
-            <div class="panel">
-              <h2>Последние события</h2>
-              <table>
-                <thead><tr><th>Когда</th><th>Игрок</th><th>Событие</th><th>Данные</th></tr></thead>
-                <tbody id="eventsBody"></tbody>
-              </table>
-            </div>
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="matches">Матчи</button>
+          <button class="tab" data-tab="players">Игроки</button>
+          <button class="tab" data-tab="events">Журнал событий</button>
+        </div>
+
+        <div class="panel" id="tab-matches">
+          <h2>Последние матчи</h2>
+          <table>
+            <thead><tr><th>Когда</th><th>Игрок</th><th>Счёт</th><th>Стадион</th><th>Схема</th><th>Сложность</th><th>Время</th></tr></thead>
+            <tbody id="matchesBody"></tbody>
+          </table>
+        </div>
+
+        <div class="panel hidden" id="tab-players">
+          <h2>Игроки <span class="muted" style="font-weight:400;font-size:12px">· уникальность по deviceId</span></h2>
+          <table>
+            <thead><tr><th>Игрок</th><th>Устройство</th><th>Матчей</th><th>Побед</th><th>Первый вход</th><th>Последний вход</th></tr></thead>
+            <tbody id="playersBody"></tbody>
+          </table>
+        </div>
+
+        <div class="panel hidden" id="tab-events">
+          <div class="row-actions">
+            <h2 style="margin:0">Журнал событий</h2>
+            <select id="eventFilter">
+              <option value="important">Главные (без служебных)</option>
+              <option value="all">Все события (отладка)</option>
+              <option value="matches">Матчи</option>
+              <option value="training">Тренировки</option>
+              <option value="players">Игроки</option>
+            </select>
           </div>
-          <div class="panel">
-            <h2>Игроки (по deviceId)</h2>
-            <table>
-              <thead><tr><th>Ник</th><th>Матчей</th><th>Побед</th><th>Заходил</th></tr></thead>
-              <tbody id="playersBody"></tbody>
-            </table>
-          </div>
+          <table>
+            <thead><tr><th>Когда</th><th>Игрок</th><th>Что случилось</th><th>Подробности</th></tr></thead>
+            <tbody id="eventsBody"></tbody>
+          </table>
         </div>
       </div>
     </div>
 
     <script>
       const $ = (id) => document.getElementById(id);
-      const fmtDate = (v) => {
-        const d = new Date(v);
-        if (Number.isNaN(d.getTime())) return '—';
-        const now = new Date();
-        const sameDay = d.toDateString() === now.toDateString();
-        const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-        return sameDay ? `сегодня ${time}` : `${d.toLocaleDateString('ru-RU')} ${time}`;
-      };
       const resultLabel = { win: 'победа', loss: 'поражение', draw: 'ничья' };
       const stadiumNames = {
         'veb-arena': 'ВЭБ Арена', 'gazprom-arena': 'Газпром Арена', 'lukoil-arena': 'Лукойл Арена',
         'rzhd-arena': 'РЖД Арена', 'akbars-arena': 'Ак Барс Арена', 'dynamo-arena': 'Динамо'
       };
       const diffNames = { easy: 'лёгкий', medium: 'средний', hard: 'сложный' };
+      const sectionNames = { attack: 'атака и пас', freekicks: 'штрафные', corner: 'угловой', penalty: 'пенальти', defense: 'оборона', setpieces: 'стандарты' };
+      const eventMeta = {
+        session_start: ['Запуск игры', 'players', false],
+        player_created: ['Создан игрок', 'players', true],
+        nickname_changed: ['Смена ника', 'players', true],
+        match_start: ['Начал матч', 'matches', true],
+        match_end: ['Матч завершён', 'matches', true],
+        half_end: ['Конец тайма', 'matches', false],
+        goal: ['Гол', 'matches', false],
+        foul: ['Фол', 'matches', false],
+        setpiece: ['Стандарт', 'matches', false],
+        training_start: ['Начал тренировку', 'training', true],
+        training_complete: ['Тренировка пройдена', 'training', true],
+        training_abandoned: ['Тренировка прервана', 'training', false],
+        log_downloaded: ['Скачан лог', 'players', false],
+      };
+      let summaryData = null;
+      let activeTab = 'matches';
+
+      const fmtDate = (v) => {
+        const d = new Date(v);
+        if (Number.isNaN(d.getTime())) return '—';
+        const now = new Date();
+        const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        return d.toDateString() === now.toDateString() ? `сегодня ${time}` : `${d.toLocaleDateString('ru-RU')} ${time}`;
+      };
+      const escapeHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+      function eventDetails(type, p) {
+        if (!p || typeof p !== 'object') return '';
+        if (type === 'goal') return `${p.team === 'away' ? 'ИИ' : 'игрок'} · счёт ${p.score_for}:${p.score_against}`;
+        if (type === 'match_end') return `счёт ${p.score_for}:${p.score_against} · ${p.result === 'win' ? 'победа' : p.result === 'loss' ? 'поражение' : 'ничья'}${p.completed === false ? ' · досрочно' : ''}`;
+        if (type === 'match_start') return `${stadiumNames[p.stadiumId] || p.stadiumId || ''} · ${p.formation || ''} · ${diffNames[p.difficulty] || p.difficulty || ''}`;
+        if (type === 'training_start') return sectionNames[p.section] || p.section || '';
+        if (type === 'training_abandoned') return `выполнено ${p.done ?? 0}`;
+        if (type === 'training_complete') return `${p.duration ?? '—'} с`;
+        if (type === 'nickname_changed') return `${p.from} → ${p.to}`;
+        if (type === 'player_created') return p.nickname || '';
+        if (type === 'session_start') return `версия ${p.version || ''}`;
+        if (type === 'setpiece') return p.piece === 'corner' ? 'угловой' : 'штрафной';
+        if (type === 'foul') return p.kind === 'handball' ? 'игра рукой' : p.kind === 'slide' ? 'подкат' : 'столкновение';
+        return '';
+      }
 
       async function api(url, opts = {}) {
         const res = await fetch(url, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts });
@@ -140,48 +194,78 @@
         loadSummary();
       }
 
+      function setTab(tab) {
+        activeTab = tab;
+        document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+        ['matches', 'players', 'events'].forEach((t) => $('tab-' + t).classList.toggle('hidden', t !== tab));
+        renderEvents();
+      }
+
+      function renderEvents() {
+        if (!summaryData) return;
+        const mode = $('eventFilter').value;
+        const rows = (summaryData.events || []).filter((e) => {
+          const meta = eventMeta[e.type] || [e.type, 'other', false];
+          if (mode === 'all') return true;
+          if (mode === 'important') return meta[2];
+          if (mode === 'matches') return meta[1] === 'matches';
+          if (mode === 'training') return meta[1] === 'training';
+          if (mode === 'players') return meta[1] === 'players';
+          return true;
+        });
+        $('eventsBody').innerHTML = rows.map((e) => {
+          const meta = eventMeta[e.type] || [e.type, 'other', false];
+          return `<tr>
+            <td>${fmtDate(e.created_at)}</td>
+            <td class="nick">${escapeHtml(e.nickname || (e.player_id ? e.player_id.slice(0, 8) + '…' : '—'))}</td>
+            <td><span class="tag">${escapeHtml(meta[0])}</span></td>
+            <td class="details">${escapeHtml(eventDetails(e.type, e.payload))}</td>
+          </tr>`;
+        }).join('') || '<tr><td colspan="4" class="empty">Событий нет</td></tr>';
+      }
+
+      function renderSummary() {
+        const d = summaryData;
+        if (!d) return;
+        const t = d.totals;
+        $('tPlayers').textContent = t.players;
+        $('tActive').textContent = t.active_24h;
+        $('tMatches').textContent = t.matches;
+        $('tToday').textContent = t.matches_today;
+        $('tPlayersToday').textContent = t.players_today;
+        $('matchesBody').innerHTML = d.matches.map((m) => `
+          <tr>
+            <td>${fmtDate(m.created_at)}</td>
+            <td class="nick">${escapeHtml(m.nickname)}</td>
+            <td>${m.score_for} : ${m.score_against} <span class="pill ${m.result}">${resultLabel[m.result] || m.result}</span>${m.completed ? '' : ' <span class="tag">досрочно</span>'}</td>
+            <td>${stadiumNames[m.stadium_id] || escapeHtml(m.stadium_id)}</td>
+            <td>${escapeHtml(m.formation)}</td>
+            <td>${diffNames[m.difficulty] || escapeHtml(m.difficulty)}</td>
+            <td>${Math.round(Number(m.duration))} с</td>
+          </tr>`).join('') || '<tr><td colspan="7" class="empty">Матчей пока нет — сыграй матч, он появится здесь.</td></tr>';
+        $('playersBody').innerHTML = d.players.map((p) => `
+          <tr>
+            <td class="nick">${escapeHtml(p.nickname)}</td>
+            <td class="mono">${escapeHtml(p.device_id.slice(0, 13))}…</td>
+            <td>${p.matches}</td>
+            <td>${p.wins}</td>
+            <td>${fmtDate(p.created_at)}</td>
+            <td>${fmtDate(p.last_seen)}</td>
+          </tr>`).join('') || '<tr><td colspan="6" class="empty">Игроков пока нет</td></tr>';
+        renderEvents();
+      }
+
       async function loadSummary() {
         try {
-          const d = await api('/api/admin/summary');
-          const t = d.totals;
-          $('tPlayers').textContent = t.players;
-          $('tActive').textContent = t.active_24h;
-          $('tMatches').textContent = t.matches;
-          $('tToday').textContent = t.matches_today;
-          $('tPlayersToday').textContent = t.players_today;
-          $('matchesBody').innerHTML = d.matches.map((m) => `
-            <tr>
-              <td>${fmtDate(m.created_at)}</td>
-              <td class="nick">${escapeHtml(m.nickname)}</td>
-              <td>${m.score_for} : ${m.score_against} <span class="pill ${m.result}">${resultLabel[m.result] || m.result}</span>${m.completed ? '' : ' <span class="tag">досрочно</span>'}</td>
-              <td>${stadiumNames[m.stadium_id] || escapeHtml(m.stadium_id)}</td>
-              <td>${escapeHtml(m.formation)}</td>
-              <td>${diffNames[m.difficulty] || escapeHtml(m.difficulty)}</td>
-              <td>${Math.round(Number(m.duration))} с</td>
-            </tr>`).join('') || '<tr><td colspan="7" class="muted">Матчей пока нет</td></tr>';
-          $('playersBody').innerHTML = d.players.map((p) => `
-            <tr>
-              <td><span class="nick">${escapeHtml(p.nickname)}</span><div class="mono">${escapeHtml(p.device_id.slice(0, 13))}…</div></td>
-              <td>${p.matches}</td>
-              <td>${p.wins}</td>
-              <td>${fmtDate(p.last_seen)}</td>
-            </tr>`).join('') || '<tr><td colspan="4" class="muted">Игроков пока нет</td></tr>';
-          $('eventsBody').innerHTML = d.events.map((e) => `
-            <tr>
-              <td>${fmtDate(e.created_at)}</td>
-              <td>${escapeHtml(e.nickname || (e.player_id ? e.player_id.slice(0, 8) + '…' : '—'))}</td>
-              <td><span class="tag">${escapeHtml(e.type)}</span></td>
-              <td class="mono">${escapeHtml(JSON.stringify(e.payload)).slice(0, 90)}</td>
-            </tr>`).join('') || '<tr><td colspan="4" class="muted">Событий пока нет</td></tr>';
+          summaryData = await api('/api/admin/summary');
+          renderSummary();
         } catch (err) {
           if (String(err.message).includes('unauthorized')) showLogin();
         }
       }
 
-      function escapeHtml(v) {
-        return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      }
-
+      document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+      $('eventFilter').addEventListener('change', renderEvents);
       $('loginForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         $('loginErr').textContent = '';
