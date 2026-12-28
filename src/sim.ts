@@ -295,6 +295,8 @@ export interface SimState {
   /** Закрутка при стандарте: -1..1 (A/D). */
   aimSpin: number;
   /** Буфер удара/паса сходу: нажали до приёма мяча. */
+  /** Переключать ли управление на получателя паса (для навеса — нет). */
+  passSwitchPending: boolean;
   oneTouch: 'pass' | 'through' | 'shoot' | null;
   oneTouchTimer: number;
   shootWasDown: boolean;
@@ -516,6 +518,7 @@ export function createMatch(
     aimX: 0,
     aimY: 0,
     aimSpin: 0,
+    passSwitchPending: true,
     oneTouch: null,
     oneTouchTimer: 0,
     shootWasDown: false,
@@ -657,7 +660,7 @@ function updateActive(s: SimState): void {
   if (s.manualControlTimer > 0) return;
   if (s.passTimer > 0 && s.passTarget !== null) {
     const t = s.players[s.passTarget];
-    if (t.team === 0) setActivePlayer(s, t.id);
+    if (s.passSwitchPending && t.team === 0) setActivePlayer(s, t.id);
     return;
   }
   if (owner && owner.team === 0) {
@@ -731,6 +734,7 @@ function doPass(
   speedOverride?: number,
   through = false,
   cross = false,
+  switchActive = true,
 ): void {
   const b = s.ball;
   let dx = tx - b.x;
@@ -747,6 +751,7 @@ function doPass(
   const ry = nx * sa + ny * ca;
   s.passTarget = null;
   s.passTimer = 0;
+  s.passSwitchPending = switchActive;
   kickBall(s, passer, rx, ry, speed, 0, 'pass');
   s.stats.passCount[passer.team]++;
   s.passTarget = mate.id;
@@ -765,7 +770,7 @@ function doPass(
     cross,
   });
   if (passer.team === 0) {
-    setActivePlayer(s, mate.id);
+    if (switchActive) setActivePlayer(s, mate.id);
     s.switchCooldown = 0.5;
     s.manualControlTimer = 0;
   }
@@ -963,7 +968,7 @@ function performShot(
 }
 
 /** Навес в атаке (кнопка J при владении): мяч летит в штрафную на дальнюю штангу. */
-function humanCross(s: SimState, p: Player): void {
+function humanCross(s: SimState, p: Player, switchActive = false): void {
   const b = s.ball;
   if (b.owner !== p.id) return;
   if (p.slideTimer > 0 || p.stumbleTimer > 0 || p.recoverTimer > 0) return;
@@ -976,45 +981,51 @@ function humanCross(s: SimState, p: Player): void {
   for (const m of s.players) {
     if (m.team !== team || m.id === p.id || m.role === 'GK') continue;
     const mf = framePos(team, m.x, m.y);
-    const score = mf.x + (m.role === 'FWD' ? 4 : 0) - Math.hypot(m.x - b.x, m.y - b.y) * 0.12;
+    const score = mf.x + (m.role === 'FWD' ? 3 : 0) - Math.abs(mf.y - PITCH_CY) * 0.25 - Math.hypot(m.x - b.x, m.y - b.y) * 0.08;
     if (score > bestScore) {
       bestScore = score;
       mate = m;
     }
   }
   const side = b.y < PITCH_CY ? 1 : -1;
-  const tx = clamp(goalX - ad * 7.5, 3, FIELD_W - 3);
-  const ty = clamp(PITCH_CY + side * 2.4, 4, FIELD_H - 4);
-  const nearTy = clamp(PITCH_CY - side * 1.6, 5, FIELD_H - 5);
-  const nearTx = clamp(goalX - ad * 10, 4, FIELD_W - 4);
-  // Два партнёра делают рывки в штрафную: дальняя штанга и ближняя/центр.
-  const runners = s.players
-    .filter((m) => m.team === team && m.id !== p.id && m.role !== 'GK')
+  const farPostY = PITCH_CY + side * 2.2;
+  let tx = goalX - ad * 7.5;
+  let ty = farPostY;
+  if (mate) {
+    // Целимся в точку в 4-5 м впереди адресата по направлению к воротам,
+    // чтобы он реально успевал набежать на навес (и в сторону дальней штанги).
+    const mateTargetY = mate.y + (farPostY - mate.y) * 0.55;
+    ty = clamp(mateTargetY, 5.5, FIELD_H - 5.5);
+    const ahead = mate.x + ad * 4.6;
+    tx = team === 0 ? Math.min(ahead, FIELD_W - 5.2) : Math.max(ahead, 5.2);
+    tx = clamp(tx, 3, FIELD_W - 3);
+    mate.crossRunTimer = 2.4;
+    mate.crossRunX = tx;
+    mate.crossRunY = ty;
+  }
+  // Второй партнёр делает рывок к ближней штанге / центру штрафной.
+  const other = s.players
+    .filter((m) => m.team === team && m.id !== p.id && m.role !== 'GK' && m.id !== mate?.id)
     .sort(
       (a, c) =>
         framePos(team, c.x, c.y).x +
-        (c.role === 'FWD' ? 4 : 0) -
-        Math.hypot(c.x - b.x, c.y - b.y) * 0.1 -
+        (c.role === 'FWD' ? 3 : 0) -
+        Math.hypot(c.x - b.x, c.y - b.y) * 0.08 -
         (framePos(team, a.x, a.y).x +
-          (a.role === 'FWD' ? 4 : 0) -
-          Math.hypot(a.x - b.x, a.y - b.y) * 0.1),
-    );
-  if (runners[0]) {
-    runners[0].crossRunTimer = 2.3;
-    runners[0].crossRunX = tx;
-    runners[0].crossRunY = ty;
-  }
-  if (runners[1]) {
-    runners[1].crossRunTimer = 2.3;
-    runners[1].crossRunX = nearTx;
-    runners[1].crossRunY = nearTy;
+          (a.role === 'FWD' ? 3 : 0) -
+          Math.hypot(a.x - b.x, a.y - b.y) * 0.08),
+    )[0];
+  if (other) {
+    other.crossRunTimer = 2.4;
+    other.crossRunX = clamp(goalX - ad * 9.5, 4, FIELD_W - 4);
+    other.crossRunY = clamp(PITCH_CY - side * 1.8, 5.5, FIELD_H - 5.5);
   }
   s.attackPushTimer = Math.max(s.attackPushTimer, 2.6);
   const dist = Math.hypot(tx - b.x, ty - b.y);
-  const speed = clamp(dist * 0.95 + 4, 14, 19);
+  const speed = clamp(dist * 0.78 + 5.2, 12, 16.2);
   if (mate) {
-    doPass(s, p, mate, tx, ty, 0.075, speed, false, true);
-    s.ball.overWallTimer = 0.4;
+    doPass(s, p, mate, tx, ty, 0.06, speed, false, true, switchActive);
+    s.ball.overWallTimer = 0.42;
   } else {
     kickBall(s, p, tx - b.x, ty - b.y, speed, 0.08, 'clear');
     s.ball.overWallTimer = 0.35;
@@ -1488,9 +1499,11 @@ function computeAIMove(s: SimState, p: Player): MoveIntent {
   if (p.role === 'GK') return gkMove(s, p);
 
   if (s.passTarget === p.id && s.passTimer > 0 && b.owner === null) {
-    const tx = clamp(b.x + b.vx * 0.22, 0.5, FIELD_W - 0.5);
-    const ty = clamp(b.y + b.vy * 0.22, 0.5, FIELD_H - 0.5);
-    return moveToward(p, tx, ty, true, 6.2);
+    const distToBall = Math.hypot(b.x - p.x, b.y - p.y);
+    const lead = b.kickType === 'pass' ? clamp(distToBall / 20, 0.15, 0.55) : 0.22;
+    const tx = clamp(b.x + b.vx * lead, 0.5, FIELD_W - 0.5);
+    const ty = clamp(b.y + b.vy * lead, 0.5, FIELD_H - 0.5);
+    return moveToward(p, tx, ty, true, 6.4);
   }
 
   const owner = b.owner !== null ? s.players[b.owner] : null;
@@ -2427,6 +2440,7 @@ function startRestart(
   b.overWallTimer = 0;
   s.passTarget = null;
   s.passTimer = 0;
+  s.passSwitchPending = true;
   s.oneTouch = null;
   s.oneTouchTimer = 0;
   s.shootWasDown = false;
@@ -2561,11 +2575,11 @@ function startSetPiece(
   b.overWallTimer = 0;
   s.passTarget = null;
   s.passTimer = 0;
+  s.passSwitchPending = true;
   s.oneTouch = null;
   s.oneTouchTimer = 0;
   s.shootWasDown = false;
-  s.charging = false;
-  s.charge = 0;
+  s.charging = false;  s.charge = 0;
   s.aimX = 0;
   s.aimY = 0;
   s.aimSpin = 0;
