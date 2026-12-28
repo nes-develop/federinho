@@ -29,6 +29,7 @@ import {
   type Restart,
   type SimState,
 } from './sim';
+import type { PlayerStats } from './player';
 
 function advance(s: SimState, ticks: number, input: InputFrame = emptyInput()): void {
   for (let i = 0; i < ticks; i++) step(s, input);
@@ -1098,5 +1099,40 @@ describe('sim v0.2: фолы, стандарты, прицел и трениро
       expect(s.restart?.type).toBe('kickoff');
       expect(s.restart?.taker).toBe(kickoffTakerIndex(0));
     }
+  });
+
+  it('характеристики «Моего игрока» ускоряют активного игрока и экономят выносливость', () => {
+    const boost: PlayerStats = { speed: 10, shot: 10, pass: 10, stamina: 10 };
+    const a = createTraining({ seed: 11 });
+    const b = createTraining({ seed: 11, playerStats: boost });
+    const inp = { ...emptyInput(), moveX: 1, sprint: true };
+    for (let i = 0; i < 90; i++) {
+      step(a, inp);
+      step(b, inp);
+    }
+    const pa = a.players[a.active];
+    const pb = b.players[b.active];
+    expect(pb.x - pa.x).toBeGreaterThan(0.1);
+    expect(pb.stamina).toBeGreaterThan(pa.stamina);
+  });
+
+  it('удар активного игрока усиливается характеристикой удара', () => {
+    const shoot = (stats?: PlayerStats): number => {
+      const s = createTraining({ seed: 21, playerStats: stats });
+      for (let i = 0; i < 30; i++) step(s, { ...emptyInput(), shoot: true });
+      step(s, emptyInput());
+      return Math.hypot(s.ball.vx, s.ball.vy);
+    };
+    const base = shoot();
+    const boosted = shoot({ speed: 1, shot: 10, pass: 1, stamina: 1 });
+    expect(base).toBeGreaterThan(5);
+    expect(boosted).toBeGreaterThan(base * 1.05);
+  });
+
+  it('действия игрока с мячом считаются для опыта (анти-афк)', () => {
+    const s = createTraining({ seed: 12 });
+    expect(s.stats.humanActions).toBe(0);
+    step(s, { ...emptyInput(), pass: true });
+    expect(s.stats.humanActions).toBeGreaterThan(0);
   });
 });

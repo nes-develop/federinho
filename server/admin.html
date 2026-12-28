@@ -116,7 +116,7 @@
         <div class="panel hidden" id="tab-players">
           <h2>Игроки <span class="muted" style="font-weight:400;font-size:12px">· уникальность по deviceId</span></h2>
           <table>
-            <thead><tr><th>Игрок</th><th>Устройство</th><th>Матчей</th><th>Побед</th><th>Первый вход</th><th>Последний вход</th></tr></thead>
+            <thead><tr><th>Игрок</th><th>Устройство</th><th>Уровень</th><th>Матчей</th><th>Побед</th><th>Первый вход</th><th>Последний вход</th></tr></thead>
             <tbody id="playersBody"></tbody>
           </table>
         </div>
@@ -152,6 +152,8 @@
       const eventMeta = {
         session_start: ['Запуск игры', 'players', false],
         player_created: ['Создан игрок', 'players', true],
+        xp_earned: ['Получен опыт', 'players', true],
+        stat_spent: ['Прокачка характеристики', 'players', true],
         nickname_changed: ['Смена ника', 'players', true],
         match_start: ['Начал матч', 'matches', true],
         match_end: ['Матч завершён', 'matches', true],
@@ -302,11 +304,12 @@
           <tr>
             <td class="nick">${escapeHtml(p.nickname)}</td>
             <td class="mono">${escapeHtml(p.device_id.slice(0, 13))}…</td>
+            <td>${p.level ? `Ур. ${p.level}${p.xp ? ` · ${p.xp} XP` : ''}` : '—'}</td>
             <td>${p.matches}</td>
             <td>${p.wins}</td>
             <td>${fmtDate(p.created_at)}</td>
             <td>${fmtDate(p.last_seen)}</td>
-          </tr>`).join('') || '<tr><td colspan="6" class="empty">Игроков пока нет</td></tr>';
+          </tr>`).join('') || '<tr><td colspan="7" class="empty">Игроков пока нет</td></tr>';
         renderEvents();
       }
 
