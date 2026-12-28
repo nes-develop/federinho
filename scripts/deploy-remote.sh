@@ -11,6 +11,7 @@ if [ ! -f "$REL/server/index.cjs" ] || [ ! -f "$REL/public/index.html" ]; then
   exit 1
 fi
 
+PREV="$(readlink -f "$BASE/current" 2>/dev/null || true)"
 ln -sfn "$REL" "$BASE/current.new"
 mv -Tf "$BASE/current.new" "$BASE/current"
 
@@ -23,8 +24,13 @@ for _ in $(seq 1 30); do
 done
 
 if [ "$ok" != "1" ]; then
-  echo "Проверка /api/health не прошла!" >&2
-  sudo journalctl -u federinho -n 30 --no-pager >&2 || true
+  echo "Проверка /api/health не прошла — откатываемся на предыдущий релиз!" >&2
+  sudo journalctl -u federinho -n 20 --no-pager >&2 || true
+  if [ -n "$PREV" ] && [ "$PREV" != "$REL" ] && [ -d "$PREV" ]; then
+    ln -sfn "$PREV" "$BASE/current.new"
+    mv -Tf "$BASE/current.new" "$BASE/current"
+    sudo systemctl restart federinho
+  fi
   exit 1
 fi
 

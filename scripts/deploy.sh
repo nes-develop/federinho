@@ -45,7 +45,6 @@ if "${SSH[@]}" "chmod +x $BASE/deploy-remote.sh && bash $BASE/deploy-remote.sh $
   "${SSH[@]}" "curl -fsS http://127.0.0.1:5190/api/health; echo"
   echo "Готово: http://${VDS_HOST#*@}/  (админка: /admin)"
 else
-  cleanup_flag
-  echo "Деплой не удался — баннер снят, работает предыдущий релиз." >&2
+  echo "Деплой не удался — предыдущий релиз восстановлен, баннер обслуживания оставлен включённым (сними вручную после проверки)." >&2
   exit 1
 fi
