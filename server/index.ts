@@ -35,7 +35,7 @@ const PORT = Number(process.env.PORT ?? 5190);
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgresql://localhost:5432/federinho';
 const ADMIN_LOGIN = process.env.ADMIN_LOGIN ?? 'admin';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? '';
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.5.0';
 const MAX_LEVEL = 20;
 const MAX_TOTAL_XP = (() => {
   let total = 0;

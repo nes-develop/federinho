@@ -3,6 +3,7 @@ import { flushOutbox } from './api';
 import { InputController } from './input';
 import { sound } from './sound';
 import { Renderer, type RenderSnapshot } from './render';
+import type { Penalty3DGame } from './penalty3d';
 import { DEFAULT_STADIUM_ID, STADIUMS, STADIUM_LIST, type StadiumTheme } from './stadiums';
 import {
   MAX_LEVEL,
@@ -59,9 +60,9 @@ import {
   type MatchRecord,
 } from './storage';
 
-type ScreenName = 'menu' | 'modes' | 'name' | 'match' | 'result' | 'mobile' | 'player';
+type ScreenName = 'menu' | 'modes' | 'name' | 'match' | 'result' | 'mobile' | 'player' | 'penalty';
 
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.5.0';
 
 const STUBS: Record<string, { title: string; version: string; text: string }> = {
   scenario: {
@@ -126,7 +127,7 @@ app.innerHTML = `
           <div class="logo-ball" aria-hidden="true">⚽</div>
           <h1>FEDERINHO</h1>
           <p class="tagline">детский онлайн-футбол</p>
-          <span class="version-badge">v0.4 · мой игрок</span>
+          <span class="version-badge">v0.5 · пенальти 3D</span>
         </div>
         <nav class="menu-list" aria-label="Главное меню">
           <button class="menu-btn primary" data-go="modes">
@@ -178,6 +179,14 @@ app.innerHTML = `
               <p>Тренировка: атака и пас, стандарты (штрафные, угловой, пенальти) или оборона и отбор.</p>
             </div>
             <span class="pill">Начать</span>
+          </button>
+          <button class="mode-card active" id="btn-penalty3d">
+            <div class="mode-card-icon" aria-hidden="true">🥅</div>
+            <div class="mode-card-text">
+              <h3>Пенальти 3D <span class="pill" style="margin-left:6px;vertical-align:middle">v0.5</span></h3>
+              <p>Серия из 5 ударов в 3D-режиме: прицелься, набери силу и переиграй вратаря. Вид сзади, отдельный стадион.</p>
+            </div>
+            <span class="pill">Играть</span>
           </button>
           <button class="mode-card locked" data-stub="online">
             <div class="mode-card-icon" aria-hidden="true">🎮</div>
@@ -322,6 +331,37 @@ app.innerHTML = `
       </div>
     </section>
 
+    <section class="screen penalty-screen" id="screen-penalty">
+      <canvas id="penalty-canvas"></canvas>
+      <div class="penalty-hud">
+        <div class="penalty-tag" id="penalty-tag">Пенальти 3D</div>
+        <div class="penalty-score">
+          <span class="p-label">Удары</span>
+          <span class="p-num" id="penalty-shots">0 / 5</span>
+          <span class="p-sep">|</span>
+          <span class="p-label">Голы</span>
+          <span class="p-num" id="penalty-goals">0</span>
+        </div>
+        <button class="penalty-back" id="penalty-back" type="button">← В меню</button>
+        <div class="penalty-banner" id="penalty-banner"></div>
+        <div class="penalty-hint">
+          <span>WASD / стрелки — прицел · держи <b>L</b> / <b>Пробел</b> — сила · отпусти — удар</span>
+          <span class="power-label">Сила</span>
+          <span class="power"><i id="penalty-power"></i></span>
+        </div>
+        <div class="overlay hidden" id="penalty-result-overlay">
+          <div class="modal-card">
+            <h2>Серия завершена!</h2>
+            <p class="page-sub" id="penalty-result-text"></p>
+            <div class="modal-actions vertical">
+              <button class="btn btn-primary" id="btn-penalty-again">Ещё раз</button>
+              <button class="btn" id="btn-penalty-menu">В меню</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="screen" id="screen-result"></section>
 
     <section class="screen" id="screen-player">
@@ -357,6 +397,14 @@ function $<T extends HTMLElement>(sel: string): T {
 
 const resultScreen = $<HTMLElement>('#screen-result');
 const playerPage = $<HTMLElement>('#player-page');
+const penaltyCanvas = $<HTMLCanvasElement>('#penalty-canvas');
+const penaltyTag = $<HTMLElement>('#penalty-tag');
+const penaltyShotsEl = $<HTMLElement>('#penalty-shots');
+const penaltyGoalsEl = $<HTMLElement>('#penalty-goals');
+const penaltyPowerEl = $<HTMLElement>('#penalty-power');
+const penaltyBannerEl = $<HTMLElement>('#penalty-banner');
+const penaltyResultOverlay = $<HTMLElement>('#penalty-result-overlay');
+const penaltyResultText = $<HTMLElement>('#penalty-result-text');
 const trainingXpEl = $<HTMLElement>('#training-xp');
 const trainingCompleteSub = $<HTMLElement>('#training-complete-sub');
 const menuPlayerSub = $<HTMLElement>('#menu-player-sub');
@@ -549,6 +597,7 @@ let prevSnap: RenderSnapshot | null = null;
 let matchNickname = '';
 let matchLogged = false;
 let abandonedFlag = false;
+let penaltyGame: Penalty3DGame | null = null;
 
 function escapeHtml(value: string): string {
   return value
@@ -570,7 +619,17 @@ function formatTime(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function destroyPenaltyGame(): void {
+  if (penaltyGame) {
+    penaltyGame.destroy();
+    penaltyGame = null;
+  }
+  penaltyBannerEl.className = 'penalty-banner';
+  penaltyResultOverlay.classList.add('hidden');
+}
+
 function showScreen(next: ScreenName): void {
+  if (screen === 'penalty' && next !== 'penalty') destroyPenaltyGame();
   if (screen === 'match' && next !== 'match') {
     input.setEnabled(false);
     if (rafId) {
@@ -641,6 +700,91 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     closeModal();
   }
+});
+
+// ---------------------------------------------------------------------------
+// v0.5 «Пенальти 3D»
+// ---------------------------------------------------------------------------
+
+function exitPenaltyToMenu(): void {
+  destroyPenaltyGame();
+  showScreen('menu');
+}
+
+let penaltyLoading = false;
+
+async function startPenalty3D(): Promise<void> {
+  if (penaltyLoading) return;
+  penaltyLoading = true;
+  destroyPenaltyGame();
+  const theme = STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!;
+  const colors = theme.colors;
+  penaltyTag.textContent = `${theme.title} · Пенальти 3D`;
+  penaltyShotsEl.textContent = '0 / 5';
+  penaltyGoalsEl.textContent = '0';
+  penaltyPowerEl.style.width = '0%';
+  penaltyBannerEl.className = 'penalty-banner';
+  penaltyResultOverlay.classList.add('hidden');
+  showScreen('penalty');
+  // Three.js грузится отдельным чанком только при входе в режим пенальти
+  const { Penalty3DGame } = await import('./penalty3d');
+  penaltyLoading = false;
+  if (screen !== 'penalty') return;
+  penaltyGame = new Penalty3DGame({
+    canvas: penaltyCanvas,
+    homeColors: {
+      kit1: colors.homeKit,
+      kit2: colors.homeKitSecondary,
+      shorts: colors.homeKitStroke,
+      socks: colors.homeKit,
+    },
+    keeperColors: {
+      kit1: colors.awayGK,
+      kit2: colors.awayGKStroke,
+      shorts: '#1b2a3a',
+      socks: colors.awayGK,
+    },
+    onHud: (info) => {
+      penaltyShotsEl.textContent = `${Math.min(info.shots, 5)} / 5`;
+      penaltyGoalsEl.textContent = String(info.goals);
+      penaltyPowerEl.style.width = `${Math.round(info.power * 100)}%`;
+    },
+    onBanner: (info) => {
+      if (!info) {
+        penaltyBannerEl.className = 'penalty-banner';
+        penaltyBannerEl.innerHTML = '';
+        return;
+      }
+      penaltyBannerEl.className = `penalty-banner show ${info.kind}`;
+      penaltyBannerEl.innerHTML = `${escapeHtml(info.title)}${info.sub ? `<small>${escapeHtml(info.sub)}</small>` : ''}`;
+    },
+    onShotResolved: (info) => {
+      logEvent('penalty3d_shot', {
+        outcome: info.outcome,
+        goal_number: info.goals,
+        shot_number: info.shots,
+        power: Math.round(info.power * 100) / 100,
+        stadium: theme.id,
+      });
+    },
+    onSeriesEnd: (info) => {
+      penaltyResultText.textContent = `Ты забил ${info.goals} из ${info.shots}. ${info.goals >= 4 ? 'Снайпер!' : info.goals >= 2 ? 'Хороший удар!' : 'Ещё потренируемся — и всё получится!'}`;
+      penaltyResultOverlay.classList.remove('hidden');
+      logEvent('penalty3d_end', { goals: info.goals, shots: info.shots, stadium: theme.id });
+    },
+    onExitRequest: exitPenaltyToMenu,
+  });
+  logEvent('penalty3d_start', { stadium: theme.id, nickname: matchNickname || getNickname() || 'Игрок' });
+}
+
+$('#btn-penalty3d').addEventListener('click', () => void startPenalty3D());
+$('#penalty-back').addEventListener('click', exitPenaltyToMenu);
+$('#btn-penalty-menu').addEventListener('click', exitPenaltyToMenu);
+$('#btn-penalty-again').addEventListener('click', () => {
+  penaltyResultOverlay.classList.add('hidden');
+  penaltyBannerEl.className = 'penalty-banner';
+  penaltyGame?.resetSeries();
+  logEvent('penalty3d_start', { stadium: (STADIUMS[selectedStadiumId] ?? STADIUMS[DEFAULT_STADIUM_ID]!).id });
 });
 
 // ---------------------------------------------------------------------------

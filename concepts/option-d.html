@@ -150,12 +150,6 @@ function pitchTexture() {
     else x.arc(gx, t + h / 2, h * 0.22, Math.PI - Math.PI / 2.6, Math.PI + Math.PI / 2.6);
     x.stroke();
   }
-  // угловые дуги
-  for (const cx of [l, l + w]) for (const cy of [t, t + h]) {
-    x.beginPath();
-    x.arc(cx, cy, 16, cx === l ? -Math.PI / 2 : Math.PI / 2, cx === l ? 0 : Math.PI, cy === t);
-    x.stroke();
-  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   return tex;
@@ -223,7 +217,7 @@ function makeGoal(side) {
   return g;
 }
 const goalL = makeGoal(-1); goalL.position.set(-34.8, 0, 0); scene.add(goalL);
-const goalR = makeGoal(1); goalR.rotation.y = Math.PI; goalR.position.set(34.8, 0, 0); scene.add(goalR);
+const goalR = makeGoal(1); goalR.position.set(34.8, 0, 0); scene.add(goalR);
 
 // Угловые флаги (ровно в углах разметки, с основанием)
 for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
