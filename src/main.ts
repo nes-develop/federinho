@@ -1,4 +1,5 @@
 import './style.css';
+import { flushOutbox } from './api';
 import { InputController } from './input';
 import { sound } from './sound';
 import { Renderer, type RenderSnapshot } from './render';
@@ -1299,3 +1300,6 @@ if (import.meta.env.DEV) {
 
 logEvent('session_start', { version: APP_VERSION });
 showScreen('menu');
+void flushOutbox();
+setInterval(() => void flushOutbox(), 5000);
+window.addEventListener('online', () => void flushOutbox());

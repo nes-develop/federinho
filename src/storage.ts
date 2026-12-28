@@ -5,6 +5,7 @@
  */
 
 import type { Difficulty } from './sim';
+import { queueEvent, queueMatch } from './api';
 
 export interface MatchRecord {
   id: string;
@@ -169,7 +170,8 @@ export function setDifficulty(difficulty: Difficulty): void {
  */
 export function setNickname(nickname: string): { created: boolean; deviceId: string } {
   const store = readStore();
-  const created = store.nickname === null;
+  const prev = store.nickname;
+  const created = prev === null;
   store.nickname = nickname;
   if (created) {
     store.events.push({
@@ -180,8 +182,24 @@ export function setNickname(nickname: string): { created: boolean; deviceId: str
       createdAt: new Date().toISOString(),
     });
     trimEvents(store);
+    writeStore(store);
+    queueEvent('player_created', { nickname });
+  } else {
+    if (prev !== nickname) {
+      store.events.push({
+        id: uid(),
+        playerId: store.deviceId,
+        type: 'nickname_changed',
+        payload: { from: prev, to: nickname },
+        createdAt: new Date().toISOString(),
+      });
+      trimEvents(store);
+      writeStore(store);
+      queueEvent('nickname_changed', { from: prev, to: nickname });
+    } else {
+      writeStore(store);
+    }
   }
-  writeStore(store);
   return { created, deviceId: store.deviceId };
 }
 
@@ -196,6 +214,7 @@ export function logEvent(type: string, payload: Record<string, unknown> = {}): v
   });
   trimEvents(store);
   writeStore(store);
+  queueEvent(type, payload);
 }
 
 function trimEvents(store: LocalStore): void {
@@ -217,6 +236,7 @@ export function addMatch(record: Omit<MatchRecord, 'id' | 'playerId' | 'createdA
     store.matches.splice(0, store.matches.length - MAX_MATCHES);
   }
   writeStore(store);
+  queueMatch(full as unknown as Record<string, unknown>);
   return full;
 }
 
