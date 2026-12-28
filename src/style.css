@@ -1742,3 +1742,26 @@ kbd {
   font-weight: 700;
   color: var(--yellow);
 }
+
+.player-reset-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: -4px 0 12px;
+}
+
+.player-reset-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dfe9f5;
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.player-reset-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}

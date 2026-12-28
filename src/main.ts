@@ -12,6 +12,7 @@ import {
   availablePoints,
   levelInfo,
   statBonusText,
+  statSpent,
   totalXpForLevel,
   type StatId,
   type XpAward,
@@ -49,6 +50,7 @@ import {
   logMatchStart,
   recordMatchXp,
   recordTrainingXp,
+  resetPlayerSkills,
   setDifficulty,
   setNickname,
   setScheme,
@@ -695,6 +697,10 @@ function renderPlayer(): void {
     </div>
     ${pointsLine}
     <div class="player-stats">${statsHtml}</div>
+    <div class="player-reset-row">
+      <button type="button" class="player-reset-btn" id="btn-reset-stats">↺ Сбросить навыки</button>
+      <span class="field-hint">Вернёт очки характеристик, уровень и опыт останутся</span>
+    </div>
     <div class="player-summary">
       <div><span>Матчей</span><b>${profile.matches}</b></div>
       <div><span>Побед</span><b>${profile.wins}</b></div>
@@ -723,6 +729,24 @@ function renderPlayer(): void {
     btn.addEventListener('click', () => {
       const go = btn.dataset.go as ScreenName | undefined;
       if (go) showScreen(go);
+    });
+  });
+  playerPage.querySelector('#btn-reset-stats')?.addEventListener('click', () => {
+    if (statSpent(profile.stats) === 0) return;
+    openModal(
+      'Сбросить навыки?',
+      `<p>Все характеристики вернутся к 1, а потраченные очки снова станут свободными. Уровень, опыт и статистика матчей сохранятся.</p>
+       <div class="modal-actions">
+         <button class="btn" id="btn-reset-cancel">Отмена</button>
+         <button class="btn btn-primary" id="btn-reset-confirm">Сбросить</button>
+       </div>`,
+    );
+    document.querySelector('#btn-reset-cancel')?.addEventListener('click', closeModal);
+    document.querySelector('#btn-reset-confirm')?.addEventListener('click', () => {
+      resetPlayerSkills();
+      closeModal();
+      renderPlayer();
+      updateMenuPlayerSub();
     });
   });
 }
