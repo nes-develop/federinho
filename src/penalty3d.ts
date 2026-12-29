@@ -316,22 +316,24 @@ function makePlayer(look: PlayerLook): PlayerRig {
   const mode = look.mode ?? 'field';
   const hairStyle = look.hairStyle ?? 0;
   const bootColor = look.boots ?? '#38c6f2';
-  const faceted = { flatShading: true, roughness: 0.62 } as const;
-  const mKit1 = std(look.kit1, faceted);
-  const mKit2 = std(look.kit2, faceted);
-  const mShorts = std(look.shorts, faceted);
-  const mSocks = std(look.socks, faceted);
-  const mSkin = std(look.skin, faceted);
-  const mHair = std(look.hair, { flatShading: true, roughness: 0.85 });
-  const mBoot = std(bootColor, { flatShading: true, roughness: 0.36 });
+  const bodyMat = { flatShading: false, roughness: 0.56 } as const;
+  const clothMat = { flatShading: false, roughness: 0.72 } as const;
+  const mKit1 = std(look.kit1, clothMat);
+  const mKit2 = std(look.kit2, clothMat);
+  const mShorts = std(look.shorts, clothMat);
+  const mSocks = std(look.socks, clothMat);
+  const mSkin = std(look.skin, bodyMat);
+  const mHair = std(look.hair, { flatShading: true, roughness: 0.86 });
+  const mHairSoft = std(look.hair, { flatShading: false, roughness: 0.86 });
+  const mBoot = std(bootColor, { flatShading: false, roughness: 0.36 });
   const mSole = std('#1f232a', { flatShading: true, roughness: 0.55 });
-  const mDark = std('#1c2128', { flatShading: true, roughness: 0.55 });
+  const mDark = std('#1c2128', { flatShading: false, roughness: 0.55 });
   const mAccent = std(mode === 'gk' ? '#1c2735' : '#f2f4f7', { roughness: 0.45 });
-  const mGlove = std('#ffd23f', { flatShading: true, roughness: 0.45 });
-  const mGloveDark = std('#1b2532', { flatShading: true, roughness: 0.55 });
+  const mGlove = std('#ffd23f', { flatShading: false, roughness: 0.45 });
+  const mGloveDark = std('#1b2532', { flatShading: false, roughness: 0.55 });
   const mWhite = std('#ffffff', { roughness: 0.32 });
   const mEyeDark = std('#221610', { roughness: 0.28 });
-  const mCollar = std(mode === 'gk' ? look.kit2 : '#f4f5f2', faceted);
+  const mCollar = std(mode === 'gk' ? look.kit2 : '#f4f5f2', clothMat);
 
   const add = (parent: THREE.Object3D, m: THREE.Mesh, cast = true): THREE.Mesh => {
     if (cast) {
@@ -364,34 +366,33 @@ function makePlayer(look: PlayerLook): PlayerRig {
     return m;
   };
 
-  // ===== НОГИ: бедро, колено, гетры с рельефом и полосками, бутсы =====
+  // ===== НОГИ =====
   const makeLeg = (s: number): THREE.Group => {
     const leg = new THREE.Group();
-    leg.position.set(s * 0.155, 1.32, 0);
+    leg.position.set(s * 0.15, 1.32, 0);
     const la = (m: THREE.Mesh): THREE.Mesh => {
       m.castShadow = true;
       m.receiveShadow = true;
       leg.add(m);
       return m;
     };
-    // штанина шорт (аккуратная, чуть шире к низу, не «юбка»)
-    const shortLeg = la(mesh(new THREE.CylinderGeometry(0.122, 0.148, 0.32, 8), mShorts, 0, -0.155, 0));
-    shortLeg.scale.z = 0.88;
-    la(mesh(new THREE.BoxGeometry(0.024, 0.3, 0.04), s < 0 ? mKit2 : mKit1, s * 0.132, -0.155, 0, false));
-    la(mesh(new THREE.CylinderGeometry(0.15, 0.152, 0.035, 8), mShorts, 0, -0.32, 0, false)).scale.z = 0.88;
-    // бедро + колено (атлетичнее)
-    la(mesh(new THREE.CapsuleGeometry(0.082, 0.16, 4, 8), mSkin, 0, -0.42, 0.005));
-    la(mesh(new THREE.SphereGeometry(0.076, 8, 6), mSkin, 0, -0.58, 0.01));
-    // гетры (рельеф икры)
+    // штанина шорт
+    const shortLeg = la(mesh(new THREE.CylinderGeometry(0.122, 0.146, 0.32, 14), mShorts, 0, -0.155, 0));
+    shortLeg.scale.z = 0.9;
+    la(mesh(new THREE.BoxGeometry(0.018, 0.3, 0.035), s < 0 ? mKit2 : mKit1, s * 0.133, -0.155, 0, false));
+    la(mesh(new THREE.CylinderGeometry(0.149, 0.151, 0.034, 14), mShorts, 0, -0.32, 0, false)).scale.z = 0.9;
+    // бедро + колено
+    la(mesh(new THREE.CapsuleGeometry(0.08, 0.16, 6, 14), mSkin, 0, -0.42, 0.005));
+    la(mesh(new THREE.SphereGeometry(0.075, 12, 10), mSkin, 0, -0.58, 0.01));
+    // гетры с рельефом и полосками
     const sockPts: [number, number][] = [
-      [0.054, -1.1], [0.06, -1.04], [0.078, -0.92], [0.094, -0.78], [0.092, -0.68], [0.084, -0.58],
+      [0.055, -1.1], [0.06, -1.04], [0.078, -0.92], [0.094, -0.78], [0.092, -0.68], [0.084, -0.58],
     ];
-    lathe(leg, sockPts, 8, 0, Math.PI * 2, mSocks, 0.95);
-    // три полоски у верхнего края гетр
+    lathe(leg, sockPts, 12, 0, Math.PI * 2, mSocks, 0.95);
     for (let i = 0; i < 3; i++) {
       la(
         mesh(
-          new THREE.CylinderGeometry(0.0905 - i * 0.001, 0.0895 - i * 0.001, 0.028, 8),
+          new THREE.CylinderGeometry(0.0905 - i * 0.001, 0.0895 - i * 0.001, 0.028, 12),
           mode === 'gk' ? mAccent : mCollar,
           0,
           -0.61 - i * 0.045,
@@ -400,7 +401,7 @@ function makePlayer(look: PlayerLook): PlayerRig {
         ),
       );
     }
-    // ===== Бутса: обтекаемая, яркая, с тёмной подошвой и шипами =====
+    // ===== Бутса =====
     const boot = new THREE.Group();
     boot.position.set(0, -1.085, 0.01);
     const ba = (m: THREE.Mesh): THREE.Mesh => {
@@ -408,36 +409,33 @@ function makePlayer(look: PlayerLook): PlayerRig {
       boot.add(m);
       return m;
     };
-    // подошва с выемкой и каблуком
     ba(mesh(new THREE.BoxGeometry(0.118, 0.022, 0.37), mSole, 0, -0.2, 0.06, false));
     ba(mesh(new THREE.BoxGeometry(0.105, 0.03, 0.1), mSole, 0, -0.192, -0.06, false));
-    // гладкий корпус бутсы
-    const shell = ba(mesh(new THREE.SphereGeometry(0.072, 12, 8), mBoot, 0, -0.142, 0.05));
+    const shell = ba(mesh(new THREE.SphereGeometry(0.072, 16, 10), mBoot, 0, -0.142, 0.05));
     shell.scale.set(0.86, 0.78, 2.62);
-    const toe = ba(mesh(new THREE.SphereGeometry(0.058, 12, 8), mBoot, 0, -0.158, 0.248));
+    const toe = ba(mesh(new THREE.SphereGeometry(0.058, 14, 10), mBoot, 0, -0.158, 0.248));
     toe.scale.set(0.95, 0.68, 1.05);
-    const instep = ba(mesh(new THREE.SphereGeometry(0.058, 10, 8), mBoot, 0, -0.13, 0.125));
+    const instep = ba(mesh(new THREE.SphereGeometry(0.058, 14, 10), mBoot, 0, -0.13, 0.125));
     instep.scale.set(0.82, 0.74, 1.2);
-    const heel = ba(mesh(new THREE.SphereGeometry(0.06, 10, 8), mBoot, 0, -0.135, -0.085));
+    const heel = ba(mesh(new THREE.SphereGeometry(0.06, 14, 10), mBoot, 0, -0.135, -0.085));
     heel.scale.set(0.88, 0.95, 0.82);
-    // тёмный воротник-голенище, язычок и пятка
-    const collar = ba(mesh(new THREE.CylinderGeometry(0.052, 0.066, 0.13, 8), mDark, 0, -0.035, -0.015));
+    const collar = ba(mesh(new THREE.CylinderGeometry(0.052, 0.066, 0.13, 12), mDark, 0, -0.035, -0.015));
     collar.rotation.x = 0.14;
-    const tongue = ba(mesh(new THREE.SphereGeometry(0.04, 8, 6), mDark, 0, -0.085, 0.08));
+    const tongue = ba(mesh(new THREE.SphereGeometry(0.04, 10, 8), mDark, 0, -0.085, 0.08));
     tongue.scale.set(0.92, 0.5, 1.45);
-    // тёмные вставки-акценты по бокам (как на референсе)
     for (const sx of [-1, 1]) {
-      const panel = ba(mesh(new THREE.SphereGeometry(0.05, 8, 6), mDark, sx * 0.035, -0.09, -0.02));
+      const panel = ba(mesh(new THREE.SphereGeometry(0.05, 10, 8), mDark, sx * 0.038, -0.09, -0.02));
       panel.scale.set(0.75, 0.7, 1.45);
-      panel.position.x = sx * 0.038;
     }
-    // тонкий светлый росчерк сбоку
     for (const sx of [-1, 1]) {
       const swoosh = ba(mesh(new THREE.BoxGeometry(0.006, 0.022, 0.14), mAccent, sx * 0.068, -0.145, 0.05, false));
       swoosh.rotation.x = 0.3;
       swoosh.rotation.z = sx * 0.08;
     }
-    // шипы
+    for (let i = 0; i < 2; i++) {
+      const lace = ba(mesh(new THREE.BoxGeometry(0.07, 0.01, 0.022), mSole, 0, -0.104 - i * 0.014, 0.06 + i * 0.045, false));
+      lace.rotation.x = -0.5;
+    }
     for (const sx of [-0.04, 0.04]) {
       for (const sz of [-0.075, 0.045, 0.18]) {
         const stud = mesh(new THREE.ConeGeometry(0.016, 0.034, 6), mDark, sx, -0.226, sz, false);
@@ -452,69 +450,72 @@ function makePlayer(look: PlayerLook): PlayerRig {
   const legL = makeLeg(-1);
   const legR = makeLeg(1);
 
-  // ===== ШОРТЫ (Lathe-форма) =====
-  lathe(g, [[0.195, 1.06], [0.228, 1.18], [0.228, 1.32], [0.208, 1.42]], 10, 0, Math.PI * 2, mShorts, 0.8);
-  // пояс шорт
-  const waistband = mesh(new THREE.CylinderGeometry(0.211, 0.214, 0.045, 10), mKit2, 0, 1.415, 0, false);
+  // ===== ШОРТЫ =====
+  lathe(g, [[0.19, 1.06], [0.222, 1.18], [0.222, 1.32], [0.202, 1.42]], 16, 0, Math.PI * 2, mShorts, 0.8);
+  const waistband = mesh(new THREE.CylinderGeometry(0.205, 0.208, 0.044, 16), mKit2, 0, 1.415, 0, false);
   waistband.scale.z = 0.8;
   g.add(waistband);
   if (mode !== 'gk') {
     const numShort = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.17, 0.17),
+      new THREE.PlaneGeometry(0.16, 0.16),
       new THREE.MeshBasicMaterial({ map: numberTexture(look.number), transparent: true }),
     );
-    numShort.position.set(0.165, 1.23, 0.14);
-    numShort.rotation.y = 0.78;
+    numShort.position.set(0.16, 1.23, 0.135);
+    numShort.rotation.y = 0.8;
     numShort.rotation.x = -0.16;
     g.add(numShort);
   }
 
-  // ===== ТОРС: скульптурная джерси (Lathe, два цвета) =====
+  // ===== ТОРС: плавная скульптурная джерси =====
   const torsoPts: [number, number][] = [
-    [0.216, 1.35], [0.222, 1.44], [0.238, 1.57], [0.272, 1.71], [0.308, 1.85],
-    [0.326, 1.93], [0.302, 1.99], [0.195, 2.045], [0.11, 2.06],
+    [0.202, 1.35], [0.207, 1.44], [0.224, 1.58], [0.252, 1.72], [0.278, 1.85],
+    [0.29, 1.93], [0.283, 1.99], [0.2, 2.035], [0.115, 2.055],
   ];
   for (const half of [0, 1]) {
-    lathe(g, torsoPts, 8, half * Math.PI, Math.PI, half ? mKit2 : mKit1, 0.7);
+    lathe(g, torsoPts, 14, half * Math.PI, Math.PI, half ? mKit2 : mKit1, 0.74);
   }
+  // подол джерси
+  const hem = mesh(new THREE.TorusGeometry(0.203, 0.012, 6, 24), mKit2, 0, 1.352, 0, false);
+  hem.rotation.x = Math.PI / 2;
+  hem.scale.y = 0.74;
+  g.add(hem);
   // ворот
-  const collar = mesh(new THREE.TorusGeometry(0.105, 0.026, 6, 14), mCollar, 0, 2.045, 0.012, false);
+  const collar = mesh(new THREE.TorusGeometry(0.1, 0.023, 8, 18), mCollar, 0, 2.045, 0.01, false);
   collar.rotation.x = Math.PI / 2 + 0.08;
   collar.scale.y = 0.82;
   g.add(collar);
-  // эмблема на груди и тонкие швы по бокам
-  const badge = mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.016, 10), std('#ffd23f', { roughness: 0.35, metalness: 0.35 }), 0.125, 1.83, 0.2, false);
-  badge.rotation.x = Math.PI / 2 - 0.18;
+  // эмблема и номер на груди
+  const badge = mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.014, 12), std('#ffd23f', { roughness: 0.35, metalness: 0.35 }), 0.12, 1.84, 0.19, false);
+  badge.rotation.x = Math.PI / 2 - 0.2;
   g.add(badge);
-  for (const sx of [-1, 1]) {
-    const seam = mesh(new THREE.BoxGeometry(0.02, 0.5, 0.03), mKit2, sx * 0.245, 1.7, -0.01, false);
-    seam.rotation.z = sx * 0.12;
-    g.add(seam);
-  }
-  // номер на груди (спереди)
   const numFront = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.17, 0.17),
+    new THREE.PlaneGeometry(0.16, 0.16),
     new THREE.MeshBasicMaterial({ map: numberTexture(look.number), transparent: true }),
   );
-  numFront.position.set(-0.04, 1.73, 0.228);
-  numFront.rotation.x = -0.12;
+  numFront.position.set(-0.035, 1.74, 0.215);
+  numFront.rotation.x = -0.14;
   g.add(numFront);
-  // номер на спине
   if (mode !== 'gk') {
     const numBack = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.33, 0.33),
+      new THREE.PlaneGeometry(0.31, 0.31),
       new THREE.MeshBasicMaterial({ map: numberTexture(look.number), transparent: true }),
     );
-    numBack.position.set(0, 1.74, -0.226);
+    numBack.position.set(0, 1.75, -0.218);
     numBack.rotation.y = Math.PI;
     g.add(numBack);
   }
+  // тонкие боковые швы
+  for (const sx of [-1, 1]) {
+    const seam = mesh(new THREE.BoxGeometry(0.014, 0.5, 0.025), mKit2, sx * 0.218, 1.7, -0.005, false);
+    seam.rotation.z = sx * 0.1;
+    g.add(seam);
+  }
 
-  // ===== РУКИ: плечо, рукав, бицепс, локоть, предплечье, кисть с пальцами =====
+  // ===== РУКИ (длиннее, плавнее, без зазоров в плечах) =====
   const makeArm = (s: number): THREE.Group => {
     const arm = new THREE.Group();
-    arm.position.set(s * 0.315, 1.93, 0);
-    arm.rotation.z = s * 0.09;
+    arm.position.set(s * 0.275, 1.925, 0);
+    arm.rotation.z = s * 0.06;
     const aa = (m: THREE.Mesh, cast = true): THREE.Mesh => {
       if (cast) {
         m.castShadow = true;
@@ -524,61 +525,58 @@ function makePlayer(look: PlayerLook): PlayerRig {
       return m;
     };
     const sleeveMat = s < 0 ? mKit1 : mKit2;
-    const sleeve = aa(mesh(new THREE.SphereGeometry(0.118, 8, 6), sleeveMat, 0.005 * s, -0.025, 0));
-    sleeve.scale.set(1.0, 1.04, 0.96);
-    const tube = aa(mesh(new THREE.CylinderGeometry(0.102, 0.108, 0.17, 8), sleeveMat, 0.006 * s, -0.13, 0));
-    tube.scale.z = 0.94;
-    // манжета рукава
-    aa(mesh(new THREE.CylinderGeometry(0.108, 0.11, 0.03, 8), mode === 'gk' ? mCollar : mKit2, 0.006 * s, -0.21, 0, false)).scale.z = 0.94;
+    // мягкое плечо-рукав, перекрывающее торс (без щели)
+    const sleeve = aa(mesh(new THREE.SphereGeometry(0.112, 14, 10), sleeveMat, s * 0.012, -0.02, 0));
+    sleeve.scale.set(1.03, 1.08, 0.98);
+    aa(mesh(new THREE.CylinderGeometry(0.097, 0.104, 0.19, 14), sleeveMat, s * 0.012, -0.145, 0)).scale.z = 0.95;
+    aa(mesh(new THREE.CylinderGeometry(0.104, 0.106, 0.028, 14), mode === 'gk' ? mCollar : mKit2, s * 0.012, -0.245, 0, false)).scale.z = 0.95;
     if (mode === 'gk') {
-      // длинный рукав вратаря
-      aa(mesh(new THREE.CapsuleGeometry(0.07, 0.14, 4, 8), sleeveMat, 0.008 * s, -0.29, 0.008));
-      aa(mesh(new THREE.SphereGeometry(0.066, 8, 6), sleeveMat, 0.012 * s, -0.4, 0.018));
-      aa(mesh(new THREE.CapsuleGeometry(0.06, 0.15, 4, 8), sleeveMat, 0.014 * s, -0.485, 0.04)).rotation.x = -0.14;
-      aa(mesh(new THREE.CylinderGeometry(0.052, 0.056, 0.05, 8), mGloveDark, 0.014 * s, -0.575, 0.058));
+      aa(mesh(new THREE.CapsuleGeometry(0.064, 0.16, 6, 14), sleeveMat, 0.008 * s, -0.33, 0.01));
+      aa(mesh(new THREE.SphereGeometry(0.06, 12, 10), sleeveMat, 0.012 * s, -0.45, 0.02));
+      aa(mesh(new THREE.CapsuleGeometry(0.055, 0.17, 6, 14), sleeveMat, 0.014 * s, -0.545, 0.045)).rotation.x = -0.14;
+      aa(mesh(new THREE.CylinderGeometry(0.052, 0.056, 0.05, 12), mGloveDark, 0.014 * s, -0.64, 0.062));
     } else {
-      aa(mesh(new THREE.CapsuleGeometry(0.066, 0.15, 4, 8), mSkin, 0.008 * s, -0.29, 0.008));
-      aa(mesh(new THREE.SphereGeometry(0.061, 8, 6), mSkin, 0.012 * s, -0.4, 0.018));
-      aa(mesh(new THREE.CapsuleGeometry(0.056, 0.15, 4, 8), mSkin, 0.014 * s, -0.49, 0.04)).rotation.x = -0.14;
+      aa(mesh(new THREE.CapsuleGeometry(0.06, 0.17, 6, 14), mSkin, 0.008 * s, -0.335, 0.01));
+      aa(mesh(new THREE.SphereGeometry(0.057, 12, 10), mSkin, 0.012 * s, -0.46, 0.02));
+      aa(mesh(new THREE.CapsuleGeometry(0.053, 0.17, 6, 14), mSkin, 0.014 * s, -0.555, 0.043)).rotation.x = -0.14;
     }
     // кисть
     const handG = new THREE.Group();
-    handG.position.set(0.014 * s, -0.62, 0.062);
+    handG.position.set(0.014 * s, -0.69, 0.066);
     if (mode === 'gk') {
-      // перчатка: манжета, ладонь, тыльная накладка, 4 пальца с раструбом, большой палец
-      add(handG, mesh(new THREE.TorusGeometry(0.05, 0.011, 6, 10), mGlove, 0, 0.035, 0));
-      const palm = add(handG, mesh(new THREE.SphereGeometry(0.085, 8, 6), mGlove, 0, -0.025, 0.008));
+      add(handG, mesh(new THREE.TorusGeometry(0.05, 0.011, 6, 12), mGlove, 0, 0.035, 0));
+      const palm = add(handG, mesh(new THREE.SphereGeometry(0.085, 12, 10), mGlove, 0, -0.025, 0.008));
       palm.scale.set(0.96, 1.12, 0.62);
-      const patch = add(handG, mesh(new THREE.SphereGeometry(0.06, 8, 6), mGloveDark, 0, -0.015, -0.05));
+      const patch = add(handG, mesh(new THREE.SphereGeometry(0.06, 10, 8), mGloveDark, 0, -0.015, -0.05));
       patch.scale.set(1.05, 1.15, 0.35);
       const lens = [0.05, 0.064, 0.06, 0.048];
       for (let i = 0; i < 4; i++) {
         const fx = -0.048 + i * 0.032;
-        const finger = add(handG, mesh(new THREE.CapsuleGeometry(0.026, lens[i]!, 4, 6), mGlove, fx, -0.105 - lens[i]! * 0.2, 0.006));
+        const finger = add(handG, mesh(new THREE.CapsuleGeometry(0.026, lens[i]!, 6, 8), mGlove, fx, -0.105 - lens[i]! * 0.2, 0.006));
         finger.rotation.x = -0.14;
         finger.rotation.z = (i - 1.5) * 0.05;
       }
-      const thumb = add(handG, mesh(new THREE.CapsuleGeometry(0.028, 0.055, 4, 6), mGlove, -s * 0.08, -0.02, 0.03));
+      const thumb = add(handG, mesh(new THREE.CapsuleGeometry(0.028, 0.055, 6, 8), mGlove, -s * 0.08, -0.02, 0.03));
       thumb.rotation.z = s * 0.9;
       thumb.rotation.x = -0.32;
     } else {
-      const palm = add(handG, mesh(new THREE.SphereGeometry(0.062, 8, 6), mSkin, 0, -0.018, 0));
+      const palm = add(handG, mesh(new THREE.SphereGeometry(0.062, 12, 10), mSkin, 0, -0.018, 0));
       palm.scale.set(0.92, 1.08, 0.56);
       const lens = [0.046, 0.06, 0.056, 0.044];
       for (let i = 0; i < 4; i++) {
         const fx = -0.03 + i * 0.02;
-        const finger = add(handG, mesh(new THREE.CapsuleGeometry(0.0155, lens[i]!, 4, 6), mSkin, fx, -0.084 - lens[i]! * 0.2, 0.006));
+        const finger = add(handG, mesh(new THREE.CapsuleGeometry(0.0155, lens[i]!, 6, 8), mSkin, fx, -0.084 - lens[i]! * 0.2, 0.006));
         finger.rotation.x = -0.26 - i * 0.03;
         finger.rotation.z = (i - 1.5) * 0.06;
       }
-      const thumb = add(handG, mesh(new THREE.CapsuleGeometry(0.019, 0.038, 4, 6), mSkin, -s * 0.048, -0.03, 0.02));
+      const thumb = add(handG, mesh(new THREE.CapsuleGeometry(0.019, 0.038, 6, 8), mSkin, -s * 0.048, -0.03, 0.02));
       thumb.rotation.z = s * 0.85;
       thumb.rotation.x = -0.35;
     }
-    // капитанская повязка на правом рукаве (как на референсе)
+    // капитанская повязка
     if (mode === 'field' && s > 0 && look.number === 10) {
-      const band = mesh(new THREE.CylinderGeometry(0.109, 0.114, 0.075, 8), std('#ffd23f', { roughness: 0.5 }), 0.006 * s, -0.265, 0, false);
-      band.scale.z = 0.94;
+      const band = mesh(new THREE.CylinderGeometry(0.106, 0.111, 0.07, 14), std('#ffd23f', { roughness: 0.5 }), 0.012 * s, -0.268, 0, false);
+      band.scale.z = 0.95;
       arm.add(band);
     }
     arm.add(handG);
@@ -589,11 +587,11 @@ function makePlayer(look: PlayerLook): PlayerRig {
   const armR = makeArm(1);
 
   // шея
-  add(g, mesh(new THREE.CylinderGeometry(0.058, 0.078, 0.15, 8), mSkin, 0, 2.1, 0));
+  add(g, mesh(new THREE.CylinderGeometry(0.056, 0.078, 0.15, 12), mSkin, 0, 2.09, 0));
 
-  // ===== ГОЛОВА: скульптурное лицо, борода, объёмные волосы =====
+  // ===== ГОЛОВА =====
   const head = new THREE.Group();
-  head.position.set(0, 2.34, 0);
+  head.position.set(0, 2.33, 0);
   const ha = (m: THREE.Mesh, cast = true): THREE.Mesh => {
     if (cast) {
       m.castShadow = true;
@@ -602,72 +600,68 @@ function makePlayer(look: PlayerLook): PlayerRig {
     head.add(m);
     return m;
   };
-  const cranium = ha(mesh(new THREE.SphereGeometry(0.2, 10, 8), mSkin, 0, 0.015, 0));
+  const cranium = ha(mesh(new THREE.SphereGeometry(0.198, 16, 12), mSkin, 0, 0.012, 0));
   cranium.scale.set(0.9, 1.05, 0.96);
-  // челюсть и подбородок (плавные, без «кругов» на щеках)
-  const jaw = ha(mesh(new THREE.SphereGeometry(0.13, 8, 6), mSkin, 0, -0.075, 0.028));
+  const jaw = ha(mesh(new THREE.SphereGeometry(0.13, 14, 10), mSkin, 0, -0.075, 0.028));
   jaw.scale.set(0.84, 0.8, 0.92);
-  const chin = ha(mesh(new THREE.SphereGeometry(0.052, 8, 6), mSkin, 0, -0.132, 0.108));
+  const chin = ha(mesh(new THREE.SphereGeometry(0.052, 12, 8), mSkin, 0, -0.132, 0.108));
   chin.scale.set(0.95, 0.72, 0.8);
-  // уши
   for (const s of [-1, 1]) {
-    const ear = ha(mesh(new THREE.SphereGeometry(0.046, 8, 6), mSkin, s * 0.178, -0.005, 0));
+    const ear = ha(mesh(new THREE.SphereGeometry(0.046, 10, 8), mSkin, s * 0.176, -0.005, 0));
     ear.scale.set(0.42, 1.05, 0.8);
   }
-  // надбровная дуга (аккуратная, не выпирает)
   const browRidge = ha(mesh(new THREE.BoxGeometry(0.185, 0.026, 0.03), mSkin, 0, 0.088, 0.15));
   browRidge.rotation.x = 0.2;
-  // глаза
   for (const s of [-1, 1]) {
-    const white = ha(mesh(new THREE.SphereGeometry(0.04, 8, 6), mWhite, s * 0.068, 0.035, 0.156), false);
+    const white = ha(mesh(new THREE.SphereGeometry(0.04, 12, 10), mWhite, s * 0.068, 0.035, 0.156), false);
     white.scale.set(0.88, 0.95, 0.42);
-    ha(mesh(new THREE.SphereGeometry(0.022, 8, 6), std('#4a2e1c', { roughness: 0.3 }), s * 0.068, 0.033, 0.178), false);
-    ha(mesh(new THREE.SphereGeometry(0.012, 6, 6), mEyeDark, s * 0.068, 0.033, 0.189), false);
-    ha(mesh(new THREE.SphereGeometry(0.006, 6, 6), mWhite, s * 0.068 - 0.009, 0.052, 0.196), false);
-    // брови: чуть нахмурены (как на референсе)
-    const brow = ha(mesh(new THREE.CapsuleGeometry(0.011, 0.052, 4, 6), mHair, s * 0.07, 0.098, 0.165), false);
+    ha(mesh(new THREE.SphereGeometry(0.022, 10, 8), std('#4a2e1c', { roughness: 0.3 }), s * 0.068, 0.033, 0.178), false);
+    ha(mesh(new THREE.SphereGeometry(0.012, 8, 6), mEyeDark, s * 0.068, 0.033, 0.189), false);
+    ha(mesh(new THREE.SphereGeometry(0.006, 8, 6), mWhite, s * 0.068 - 0.009, 0.052, 0.196), false);
+    const brow = ha(mesh(new THREE.CapsuleGeometry(0.011, 0.052, 6, 8), mHair, s * 0.07, 0.098, 0.165), false);
     brow.rotation.z = Math.PI / 2 + s * 0.26;
   }
-  // нос: переносица + кончик
-  const noseBridge = ha(mesh(new THREE.BoxGeometry(0.036, 0.085, 0.05), mSkin, 0, 0.015, 0.185));
+  const noseBridge = ha(mesh(new THREE.BoxGeometry(0.034, 0.082, 0.046), mSkin, 0, 0.015, 0.184));
   noseBridge.rotation.x = 0.22;
-  const noseTip = ha(mesh(new THREE.SphereGeometry(0.028, 8, 6), mSkin, 0, -0.04, 0.2));
+  const noseTip = ha(mesh(new THREE.SphereGeometry(0.027, 10, 8), mSkin, 0, -0.04, 0.2));
   noseTip.scale.set(0.95, 0.9, 1.05);
-  // рот
-  const mouth = ha(mesh(new THREE.BoxGeometry(0.055, 0.012, 0.02), std('#7c3f34'), 0, -0.093, 0.176, false), false);
+  const mouth = ha(mesh(new THREE.BoxGeometry(0.052, 0.011, 0.018), std('#7c3f34'), 0, -0.093, 0.175, false), false);
   mouth.rotation.x = -0.2;
   if (look.beard) {
-    // аккуратная борода: подбородок, полосы по челюсти, усы и бакенбарды
-    const chinBeard = ha(mesh(new THREE.SphereGeometry(0.062, 8, 6), mHair, 0, -0.118, 0.108));
+    const chinBeard = ha(mesh(new THREE.SphereGeometry(0.062, 12, 8), mHair, 0, -0.118, 0.108));
     chinBeard.scale.set(0.98, 0.82, 0.85);
     for (const s of [-1, 1]) {
-      const jawLine = ha(mesh(new THREE.CapsuleGeometry(0.018, 0.115, 4, 6), mHair, s * 0.085, -0.102, 0.088));
+      const jawLine = ha(mesh(new THREE.CapsuleGeometry(0.017, 0.11, 4, 8), mHair, s * 0.085, -0.102, 0.088));
       jawLine.rotation.z = s * 0.95;
       jawLine.rotation.x = -0.25;
-      const stache = ha(mesh(new THREE.CapsuleGeometry(0.011, 0.042, 4, 6), mHair, s * 0.038, -0.075, 0.173), false);
+      const stache = ha(mesh(new THREE.CapsuleGeometry(0.011, 0.042, 4, 8), mHair, s * 0.038, -0.075, 0.173, false), false);
       stache.rotation.z = Math.PI / 2 - s * 0.3;
-      const sideburn = ha(mesh(new THREE.BoxGeometry(0.024, 0.09, 0.045), mHair, s * 0.158, -0.025, 0.03));
+      const sideburn = ha(mesh(new THREE.BoxGeometry(0.022, 0.085, 0.04), mHair, s * 0.158, -0.025, 0.03));
       sideburn.rotation.x = -0.12;
     }
   }
 
-  // ===== ВОЛОСЫ: объёмные гранёные пряди (как на референсе) =====
-  const cap = ha(mesh(new THREE.SphereGeometry(0.208, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.52), mHair, 0, 0.03, -0.02));
-  cap.rotation.x = -0.1;
-  const backHair = ha(mesh(new THREE.SphereGeometry(0.176, 8, 6), mHair, 0, -0.01, -0.055));
-  backHair.scale.set(0.95, 0.95, 0.8);
+  // ===== ВОЛОСЫ: сплошная шапка без «лысин» + объёмные пряди =====
+  // сплошное основание (закрывает затылок и виски, шея и лицо открыты)
+  const hairBase = ha(mesh(new THREE.SphereGeometry(0.212, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58), mHairSoft, 0, 0.024, -0.012));
+  hairBase.rotation.x = -0.1;
+  hairBase.scale.set(0.96, 1.02, 1.0);
+  const nape = ha(mesh(new THREE.SphereGeometry(0.175, 14, 10), mHairSoft, 0, -0.035, -0.05));
+  nape.scale.set(0.94, 0.98, 0.8);
   for (const s of [-1, 1]) {
-    const sb = ha(mesh(new THREE.SphereGeometry(0.048, 6, 5), mHair, s * 0.168, 0.03, 0.035));
-    sb.scale.set(0.62, 1.1, 0.85);
+    const side = ha(mesh(new THREE.SphereGeometry(0.085, 10, 8), mHairSoft, s * 0.155, 0.01, 0.005));
+    side.scale.set(0.62, 1.22, 0.92);
   }
   if (hairStyle === 0) {
-    // пышные кудри (как у Салаха на референсе)
+    // пышные кудри: плотно перекрывающие друг друга гранёные пряди
     const curls: [number, number, number, number][] = [
-      [0, 0.205, 0.03, 0.115], [0.115, 0.185, 0.04, 0.105], [-0.115, 0.185, 0.04, 0.105],
-      [0.175, 0.11, -0.01, 0.1], [-0.175, 0.11, -0.01, 0.1], [0.105, 0.15, -0.095, 0.108],
-      [-0.105, 0.15, -0.095, 0.108], [0, 0.125, -0.14, 0.115], [0.065, 0.22, -0.02, 0.095],
-      [-0.06, 0.22, 0.015, 0.095], [0.045, 0.17, 0.125, 0.08], [-0.065, 0.165, 0.12, 0.078],
-      [0.165, 0.04, -0.04, 0.085], [-0.165, 0.04, -0.04, 0.085], [0, 0.07, -0.16, 0.095],
+      [0, 0.205, 0.035, 0.11], [0.105, 0.19, 0.045, 0.105], [-0.105, 0.19, 0.045, 0.105],
+      [0.175, 0.115, 0.0, 0.1], [-0.175, 0.115, 0.0, 0.1], [0.11, 0.155, -0.085, 0.105],
+      [-0.11, 0.155, -0.085, 0.105], [0, 0.13, -0.135, 0.11], [0.065, 0.225, -0.02, 0.095],
+      [-0.06, 0.225, 0.015, 0.095], [0.045, 0.175, 0.12, 0.085], [-0.06, 0.17, 0.115, 0.08],
+      [0.155, 0.03, -0.055, 0.085], [-0.155, 0.03, -0.055, 0.085], [0, 0.06, -0.155, 0.09],
+      [0.175, 0.15, -0.05, 0.085], [-0.17, 0.15, -0.05, 0.085], [0.07, 0.115, -0.15, 0.09],
+      [-0.07, 0.115, -0.15, 0.09],
     ];
     for (const [cx, cy, cz, cr] of curls) {
       const c = ha(mesh(new THREE.IcosahedronGeometry(cr, 0), mHair, cx, cy, cz));
@@ -675,28 +669,25 @@ function makePlayer(look: PlayerLook): PlayerRig {
     }
   } else if (hairStyle === 1) {
     // короткая стрижка с зачёсом набок (Месси)
-    const q1 = ha(mesh(new THREE.IcosahedronGeometry(0.11, 0), mHair, 0.03, 0.185, 0.05));
+    const q1 = ha(mesh(new THREE.IcosahedronGeometry(0.105, 0), mHair, 0.03, 0.185, 0.055));
     q1.scale.set(1.25, 0.62, 0.95);
-    const q2 = ha(mesh(new THREE.IcosahedronGeometry(0.085, 0), mHair, -0.07, 0.17, 0.075));
-    q2.scale.set(1.0, 0.55, 0.85);
-    const side = ha(mesh(new THREE.SphereGeometry(0.09, 6, 5), mHair, -0.12, 0.11, 0.02));
-    side.scale.set(0.5, 1.0, 0.9);
+    const q2 = ha(mesh(new THREE.IcosahedronGeometry(0.085, 0), mHair, -0.065, 0.175, 0.075));
+    q2.scale.set(1.05, 0.56, 0.85);
+    const part = ha(mesh(new THREE.SphereGeometry(0.1, 10, 8), mHairSoft, -0.14, 0.11, 0.01));
+    part.scale.set(0.55, 0.95, 0.9);
   } else if (hairStyle === 2) {
-    // пучок
     const bun = ha(mesh(new THREE.IcosahedronGeometry(0.08, 0), mHair, 0, 0.2, -0.07));
     bun.scale.set(1.0, 0.9, 1.05);
-    const tie = ha(mesh(new THREE.TorusGeometry(0.045, 0.012, 5, 8), mKit2, 0, 0.155, -0.05));
+    const tie = ha(mesh(new THREE.TorusGeometry(0.042, 0.011, 6, 10), mKit2, 0, 0.155, -0.05));
     tie.rotation.x = Math.PI / 2;
   } else if (hairStyle === 3) {
-    // длинные волосы до шеи
-    const longBack = ha(mesh(new THREE.SphereGeometry(0.165, 8, 6), mHair, 0, -0.07, -0.05));
-    longBack.scale.set(0.96, 1.2, 0.7);
+    const longBack = ha(mesh(new THREE.SphereGeometry(0.16, 12, 10), mHairSoft, 0, -0.07, -0.055));
+    longBack.scale.set(0.96, 1.2, 0.72);
   } else {
-    // короткий ёжик
-    const top = ha(mesh(new THREE.IcosahedronGeometry(0.1, 0), mHair, 0.01, 0.2, 0.02));
+    const top = ha(mesh(new THREE.IcosahedronGeometry(0.098, 0), mHair, 0.01, 0.2, 0.02));
     top.scale.set(1.15, 0.45, 1.05);
     for (let i = 0; i < 3; i++) {
-      const sp = ha(mesh(new THREE.ConeGeometry(0.035, 0.07, 5), mHair, -0.06 + i * 0.06, 0.255, 0.02));
+      const sp = ha(mesh(new THREE.ConeGeometry(0.032, 0.065, 5), mHair, -0.055 + i * 0.055, 0.25, 0.02));
       sp.rotation.x = -0.15;
     }
   }
@@ -913,31 +904,30 @@ export class Penalty3DGame {
     apron.rotation.x = -Math.PI / 2;
     apron.receiveShadow = true;
     scene.add(apron);
-    // трава по всему газону: плотный ковёр из пучков-травинок (как на референсе)
-    const bladeGeo = new THREE.ConeGeometry(0.014, 0.085, 4);
-    const bladeMat = new THREE.MeshStandardMaterial({ roughness: 0.88, flatShading: true });
-    const BLADES = 14000;
+    // трава по всему газону: густой короткий ковёр из травинок
+    const bladeGeo = new THREE.ConeGeometry(0.012, 0.075, 4);
+    const bladeMat = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true });
+    const BLADES = 36000;
     const tufts = new THREE.InstancedMesh(bladeGeo, bladeMat, BLADES);
-    const greens = ['#43b655', '#3caa4d', '#4cc25c', '#4fbf5d', '#46b757', '#58cf66'];
+    const greens = ['#43b655', '#3caa4d', '#4cc25c', '#4fbf5d', '#46b757', '#58cf66', '#3fa950'];
     let bi = 0;
-    const cols = 54;
-    const rowsCount = 38;
+    const cols = 88;
+    const rowsCount = 58;
     for (let c = 0; c < cols * rowsCount && bi < BLADES; c++) {
       const gx = c % cols;
       const gz = Math.floor(c / cols);
       const cx = -26 + ((gx + Math.random()) / cols) * 52;
       const cz = -5 + ((gz + Math.random()) / rowsCount) * 23;
-      // не лепим траву на точку пенальти и в створ ворот
-      if (Math.hypot(cx, cz - SPOT_Z) < 0.55) continue;
-      if (cz < -0.15 && Math.abs(cx) < GOAL_HALF - 0.08) continue;
-      const n = 6 + Math.floor(Math.random() * 3);
+      if (Math.hypot(cx, cz - SPOT_Z) < 0.5) continue;
+      if (cz < -0.12 && Math.abs(cx) < GOAL_HALF - 0.06) continue;
+      const n = 6 + Math.floor(Math.random() * 2);
       for (let k = 0; k < n && bi < BLADES; k++) {
         const a = Math.random() * Math.PI * 2;
-        const r = Math.random() * 0.16;
-        const h = 0.55 + Math.random() * 0.7;
-        this.dummy.position.set(cx + Math.cos(a) * r, 0.0425 * h, cz + Math.sin(a) * r);
-        this.dummy.rotation.set((Math.random() - 0.5) * 0.55, Math.random() * 6, (Math.random() - 0.5) * 0.55);
-        this.dummy.scale.set(0.8 + Math.random() * 0.5, h, 0.8 + Math.random() * 0.5);
+        const r = Math.random() * 0.13;
+        const h = 0.38 + Math.random() * 0.45;
+        this.dummy.position.set(cx + Math.cos(a) * r, 0.0375 * h, cz + Math.sin(a) * r);
+        this.dummy.rotation.set((Math.random() - 0.5) * 0.6, Math.random() * 6, (Math.random() - 0.5) * 0.6);
+        this.dummy.scale.set(0.8 + Math.random() * 0.45, h, 0.8 + Math.random() * 0.45);
         this.dummy.updateMatrix();
         tufts.setMatrixAt(bi, this.dummy.matrix);
         this.tmpColor.set(greens[bi % greens.length]!);
@@ -1462,13 +1452,13 @@ export class Penalty3DGame {
     const crossY = sy + vy0 * tK - 0.5 * GRAVITY * tK * tK;
     // вратарь читает начальное направление (закрутка может его обмануть)
     const readSide: -1 | 1 = vx0 >= 0 ? 1 : -1;
-    const guessProb = 0.6 - 0.16 * power;
+    const guessProb = 0.62 - 0.12 * power;
     let dir: -1 | 0 | 1;
-    if (Math.abs(crossX) < 0.95 && Math.random() < 0.5) dir = 0;
+    if (Math.abs(crossX) < 1.05 && Math.random() < 0.45) dir = 0;
     else dir = Math.random() < guessProb ? readSide : (-readSide as -1 | 1);
     // досягаемость рук (зависит от силы удара)
-    const reach = dir === 0 ? 0.95 : 1.05 + 0.25 * power;
-    const handX = dir === 0 ? 0 : dir * 2.08;
+    const reach = dir === 0 ? 0.98 : 1.22 + 0.25 * power;
+    const handX = dir === 0 ? 0 : dir * 2.15;
     const saved =
       crossY < 2.2 &&
       crossY > 0.05 &&
@@ -1477,7 +1467,7 @@ export class Penalty3DGame {
       (dir === 0 ? Math.abs(crossX) < reach : Math.abs(crossX - handX) < reach);
     // вратарь может поймать мяч в перчатки (если удар не в самый угол и не слишком мощный)
     const caught =
-      saved && power < 0.82 && Math.abs(crossX - handX) < 0.7 && Math.random() < 0.55;
+      saved && power < 0.88 && Math.abs(crossX - handX) < 0.78 && Math.random() < 0.55;
     return { vx0, vy0, vz, ax, T, saved, caught, keeperDir: dir };
   }
 
@@ -1648,7 +1638,7 @@ export class Penalty3DGame {
       const settleDown = smoothstep(0.36, 0.72, tt);
       if (d !== 0) {
         const arc = Math.sin(clamp(tt / 0.46, 0, 1) * Math.PI);
-        gk.group.position.x = d * (0.14 * push + 1.92 * fly);
+        gk.group.position.x = d * (0.14 * push + 1.98 * fly);
         gk.group.position.z = KEEPER_Z;
         gk.group.position.y = 0.34 * arc + 0.14 * fly * (1 - 0.3 * settleDown);
         gk.group.rotation.z = -d * (0.14 * push + 1.22 * fly - 0.04 * settleDown);
